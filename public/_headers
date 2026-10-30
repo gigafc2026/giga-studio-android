@@ -1,0 +1,7 @@
+# Header ini WAJIB agar SharedArrayBuffer aktif dan inferensi AI memakai
+# multi-thread WASM (sekitar 3-4x lebih cepat). Didukung Cloudflare Pages,
+# Netlify, dan hosting statis lain yang membaca berkas _headers.
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: credentialless
+  X-Content-Type-Options: nosniff

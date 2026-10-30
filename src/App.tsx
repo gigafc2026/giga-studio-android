@@ -1,0 +1,314 @@
+import { useCallback, useState, type ReactNode } from 'react';
+import ImageEditor from './components/ImageEditor';
+import VideoEditor from './components/VideoEditor';
+import { Badge, Button, Dropzone, Noted, cn } from './components/ui';
+import {
+  CpuIcon,
+  EraserIcon,
+  FilmIcon,
+  ImageIcon,
+  LayersIcon,
+  ScissorsIcon,
+  ShieldIcon,
+  SparklesIcon,
+  TypeIcon,
+  UploadIcon,
+  WandIcon,
+} from './components/icons';
+
+type Mode = 'image' | 'video';
+
+const IMAGE_LIMIT = 60 * 1024 * 1024;
+const VIDEO_LIMIT = 500 * 1024 * 1024;
+
+export default function App() {
+  const [mode, setMode] = useState<Mode>('image');
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const activeFile = mode === 'image' ? imageFile : videoFile;
+
+  const handleFile = useCallback(
+    (file: File) => {
+      setError(null);
+      if (mode === 'image') {
+        if (!file.type.startsWith('image/')) {
+          setError('Berkas itu bukan gambar. Pilih JPG, PNG, atau WebP.');
+          return;
+        }
+        if (file.size > IMAGE_LIMIT) {
+          setError('Gambar terlalu besar (maksimal 60 MB).');
+          return;
+        }
+        setImageFile(file);
+      } else {
+        if (!file.type.startsWith('video/')) {
+          setError('Berkas itu bukan video. Pilih MP4, WebM, atau MOV.');
+          return;
+        }
+        if (file.size > VIDEO_LIMIT) {
+          setError('Video terlalu besar (maksimal 500 MB).');
+          return;
+        }
+        setVideoFile(file);
+      }
+    },
+    [mode],
+  );
+
+  const clearActive = useCallback(() => {
+    if (mode === 'image') setImageFile(null);
+    else setVideoFile(null);
+  }, [mode]);
+
+  const switchMode = (next: Mode) => {
+    setMode(next);
+    setError(null);
+  };
+
+  return (
+    <div className="flex min-h-full flex-col">
+      <header className="sticky top-0 z-20 border-b border-white/6 bg-ink-950/70 backdrop-blur-xl">
+        <div className="mx-auto flex w-full max-w-[1520px] items-center gap-3 px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-linear-to-br from-brand-500 to-accent-400 text-white shadow-[0_8px_24px_-8px_rgba(124,92,255,0.9)]">
+              <SparklesIcon className="h-5 w-5" />
+            </span>
+            <div className="leading-tight">
+              <p className="text-[15px] font-semibold tracking-tight text-white">Giga Studio</p>
+              <p className="text-[10.5px] tracking-wide text-slate-500 uppercase">
+                Foto & video · AI
+              </p>
+            </div>
+          </div>
+
+          <div className="mx-auto flex items-center gap-1 rounded-xl border border-white/8 bg-black/30 p-1">
+            {(
+              [
+                { value: 'image' as const, label: 'Gambar', icon: <ImageIcon className="h-3.5 w-3.5" /> },
+                { value: 'video' as const, label: 'Video', icon: <FilmIcon className="h-3.5 w-3.5" /> },
+              ] satisfies { value: Mode; label: string; icon: ReactNode }[]
+            ).map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                onClick={() => switchMode(item.value)}
+                className={cn(
+                  'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-all',
+                  mode === item.value
+                    ? 'bg-white/12 text-white shadow-sm ring-1 ring-white/10'
+                    : 'text-slate-400 hover:text-slate-200',
+                )}
+              >
+                {item.icon}
+                {item.label}
+                {mode === item.value && (item.value === 'image' ? imageFile : videoFile) ? (
+                  <span className="h-1.5 w-1.5 rounded-full bg-accent-400" />
+                ) : null}
+              </button>
+            ))}
+          </div>
+
+          <span className="hidden sm:block">
+            <Badge tone="mint">
+              <ShieldIcon className="h-3 w-3" /> Diproses di perangkat
+            </Badge>
+          </span>
+        </div>
+      </header>
+
+      <main className="mx-auto flex w-full max-w-[1520px] flex-1 flex-col px-4 py-6">
+        {error ? (
+          <div className="mb-4">
+            <Noted tone="warn">{error}</Noted>
+          </div>
+        ) : null}
+
+        {activeFile ? (
+          mode === 'image' ? (
+            <ImageEditor key={`${activeFile.name}-${activeFile.size}`} file={activeFile} onReplace={clearActive} />
+          ) : (
+            <VideoEditor key={`${activeFile.name}-${activeFile.size}`} file={activeFile} onReplace={clearActive} />
+          )
+        ) : (
+          <Landing mode={mode} onFile={handleFile} />
+        )}
+      </main>
+
+      <footer className="border-t border-white/6 py-4">
+        <div className="mx-auto flex w-full max-w-[1520px] flex-col items-center justify-between gap-2 px-4 text-[11px] text-slate-500 sm:flex-row">
+          <p>Giga Studio · editor foto & video bertenaga AI di browser.</p>
+          <p className="flex items-center gap-1.5">
+            <CpuIcon className="h-3 w-3" /> Segmentasi IS-Net · tidak ada berkas yang diunggah
+          </p>
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+function Landing({ mode, onFile }: { mode: Mode; onFile: (file: File) => void }) {
+  const features = [
+    {
+      icon: <EraserIcon className="h-4 w-4" />,
+      title: 'Hapus latar otomatis',
+      body: 'Satu klik, subjek terpisah dari latar dengan tepi yang rapi.',
+    },
+    {
+      icon: <LayersIcon className="h-4 w-4" />,
+      title: 'Ganti background',
+      body: 'Warna solid, gradien, gambar sendiri, atau blur sinematik.',
+    },
+    {
+      icon: <SparklesIcon className="h-4 w-4" />,
+      title: 'Percantik instan',
+      body: 'Auto koreksi cahaya, kontras, warna, ketajaman, dan kulit halus.',
+    },
+    {
+      icon: <ScissorsIcon className="h-4 w-4" />,
+      title: 'Potong & rasio',
+      body: 'Rasio media sosial, rotasi 90°, dan balik cermin untuk foto & video.',
+    },
+    {
+      icon: <TypeIcon className="h-4 w-4" />,
+      title: 'Teks & watermark',
+      body: 'Tambahkan caption dengan ukuran, warna, dan posisi bebas.',
+    },
+    {
+      icon: <FilmIcon className="h-4 w-4" />,
+      title: 'Video AI per frame',
+      body: 'Latar video diganti otomatis, lengkap dengan trim dan ekspor MP4.',
+    },
+  ];
+
+  return (
+    <div className="flex flex-1 flex-col justify-center py-4">
+      <div className="mx-auto w-full max-w-5xl">
+        <div className="mb-8 text-center">
+          <Badge tone="brand" className="mb-4">
+            <WandIcon className="h-3 w-3" /> AI berjalan lokal — tanpa API key
+          </Badge>
+          <h1 className="text-balance text-4xl font-semibold tracking-tight text-white sm:text-5xl">
+            Percantik foto & video,
+            <span className="bg-linear-to-r from-brand-300 via-brand-400 to-accent-400 bg-clip-text text-transparent">
+              {' '}
+              latar otomatis.
+            </span>
+          </h1>
+          <p className="mx-auto mt-3 max-w-2xl text-pretty text-[14.5px] leading-relaxed text-slate-400">
+            Hapus latar belakang dalam sekali klik, ganti dengan latar baru, lalu poles warna dan
+            ketajamannya. Semua diproses di perangkat Anda — cepat, privat, tanpa unggahan.
+          </p>
+        </div>
+
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="panel p-4 sm:p-6">
+            <Dropzone
+              accept={mode === 'image' ? 'image/*' : 'video/*'}
+              onFile={onFile}
+              icon={
+                mode === 'image' ? (
+                  <UploadIcon className="h-6 w-6" />
+                ) : (
+                  <FilmIcon className="h-6 w-6" />
+                )
+              }
+              title={
+                mode === 'image'
+                  ? 'Tarik gambar ke sini atau klik untuk memilih'
+                  : 'Tarik video ke sini atau klik untuk memilih'
+              }
+              subtitle={
+                mode === 'image'
+                  ? 'JPG · PNG · WebP · hingga 60 MB'
+                  : 'MP4 · WebM · MOV · hingga 500 MB'
+              }
+              hint={
+                mode === 'image'
+                  ? 'Cocok untuk foto produk, potret, dan konten media sosial'
+                  : 'Disarankan klip pendek (di bawah 30 detik) agar ekspor AI cepat'
+              }
+            />
+
+            <div className="mt-4 grid gap-2 sm:grid-cols-2">
+              {features.map((feature) => (
+                <div
+                  key={feature.title}
+                  className="flex items-start gap-2.5 rounded-xl border border-white/6 bg-white/2 p-3"
+                >
+                  <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-brand-500/15 text-brand-300">
+                    {feature.icon}
+                  </span>
+                  <div>
+                    <p className="text-[12.5px] font-medium text-slate-100">{feature.title}</p>
+                    <p className="text-[11.5px] leading-snug text-slate-400">{feature.body}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="panel flex flex-col gap-3 p-4">
+            <p className="text-[11px] font-semibold tracking-[0.14em] text-slate-400 uppercase">
+              Cara kerja
+            </p>
+            <ol className="space-y-3">
+              {[
+                {
+                  title: 'Pilih berkas',
+                  body: 'Gambar atau video tetap berada di perangkat Anda.',
+                },
+                {
+                  title: 'Hapus latar & percantik',
+                  body: 'AI memisahkan subjek, lalu panel percantik menyetel warna dan cahaya.',
+                },
+                {
+                  title: 'Ekspor',
+                  body: 'Simpan PNG/JPG/WebP, atau video MP4 dengan latar baru.',
+                },
+              ].map((step, index) => (
+                <li key={step.title} className="flex gap-2.5">
+                  <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-white/10 bg-white/5 text-[11px] font-semibold text-brand-300">
+                    {index + 1}
+                  </span>
+                  <div>
+                    <p className="text-[12.5px] font-medium text-slate-100">{step.title}</p>
+                    <p className="text-[11.5px] leading-snug text-slate-400">{step.body}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <div className="mt-auto space-y-2 rounded-xl border border-white/8 bg-white/3 p-3">
+              <p className="flex items-center gap-1.5 text-[11.5px] font-medium text-slate-200">
+                <ShieldIcon className="h-3.5 w-3.5 text-emerald-300" /> Privat secara desain
+              </p>
+              <p className="text-[11px] leading-relaxed text-slate-400">
+                Model AI diunduh sekali ke cache browser. Foto dan video tidak pernah meninggalkan
+                perangkat.
+              </p>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-full"
+              onClick={() => {
+                const input = document.createElement('input');
+                input.type = 'file';
+                input.accept = mode === 'image' ? 'image/*' : 'video/*';
+                input.onchange = () => {
+                  const file = input.files?.[0];
+                  if (file) onFile(file);
+                };
+                input.click();
+              }}
+              icon={<UploadIcon className="h-3.5 w-3.5" />}
+            >
+              Pilih berkas cepat
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
