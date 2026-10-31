@@ -14,6 +14,7 @@ import {
   TypeIcon,
   UploadIcon,
   WandIcon,
+  ZapIcon,
 } from './components/icons';
 
 type Mode = 'image' | 'video';
@@ -164,6 +165,11 @@ function Landing({ mode, onFile }: { mode: Mode; onFile: (file: File) => void })
       icon: <SparklesIcon className="h-4 w-4" />,
       title: 'Percantik instan',
       body: 'Auto koreksi cahaya, kontras, warna, ketajaman, dan kulit halus.',
+    },
+    {
+      icon: <ZapIcon className="h-4 w-4" />,
+      title: 'Artifact removal',
+      body: 'Bersihkan bercak & noda otomatis — deteksi tepi menjaga detail tetap tajam.',
     },
     {
       icon: <ScissorsIcon className="h-4 w-4" />,

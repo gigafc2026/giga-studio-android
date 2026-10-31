@@ -20,6 +20,12 @@ import {
   type Transform,
 } from '../lib/editor';
 import {
+  DEFAULT_ARTIFACTS,
+  removeArtifacts,
+  type ArtifactSettings,
+  type ArtifactStats,
+} from '../lib/artifacts';
+import {
   imageDataToBitmap,
   imageSourceToImageData,
   removeImageBackground,
@@ -27,6 +33,7 @@ import {
   type SegmentQuality,
 } from '../lib/segmenter';
 import { isNativeApp, saveMedia } from '../lib/save';
+import { ArtifactsPanel } from './ArtifactsPanel';
 import { BackgroundPicker, RemoveBackgroundCard } from './BackgroundPanel';
 import { BeautyPanel } from './BeautyPanel';
 import { TextPanel } from './TextPanel';
@@ -42,6 +49,7 @@ import {
 } from './ui';
 import {
   DownloadIcon,
+  EraserIcon,
   EyeIcon,
   FlipHorizontalIcon,
   FlipVerticalIcon,
@@ -56,7 +64,16 @@ import {
   WandIcon,
 } from './icons';
 
-type Tab = 'percantik' | 'latar' | 'teks' | 'ekspor';
+type Tab = 'percantik' | 'bercak' | 'latar' | 'teks' | 'ekspor';
+
+type Cleaned = {
+  from: HTMLCanvasElement;
+  cutoutFrom: HTMLCanvasElement | null;
+  source: HTMLCanvasElement;
+  cutout: HTMLCanvasElement | null;
+  mask: HTMLCanvasElement;
+  stats: ArtifactStats;
+};
 
 const EXPORT_FORMATS = [
   { value: 'image/png' as const, label: 'PNG' },
@@ -69,6 +86,7 @@ type EditSnapshot = {
   background: BackgroundSpec;
   transform: Transform;
   text: TextOverlay;
+  artifacts: ArtifactSettings;
 };
 
 function sameAdjustments(a: Adjustments, b: Adjustments): boolean {
@@ -94,7 +112,10 @@ function sameSnapshot(a: EditSnapshot, b: EditSnapshot): boolean {
     a.text.text === b.text.text &&
     a.text.size === b.text.size &&
     a.text.color === b.text.color &&
-    a.text.position === b.text.position
+    a.text.position === b.text.position &&
+    a.artifacts.strength === b.artifacts.strength &&
+    a.artifacts.radius === b.artifacts.radius &&
+    a.artifacts.edgeGuard === b.artifacts.edgeGuard
   );
 }
 
@@ -147,6 +168,10 @@ export default function ImageEditor({
   const [background, setBackground] = useState<BackgroundSpec>(DEFAULT_BACKGROUND);
   const [transform, setTransform] = useState<Transform>(DEFAULT_TRANSFORM);
   const [text, setText] = useState<TextOverlay>(DEFAULT_TEXT);
+  const [artifacts, setArtifacts] = useState<ArtifactSettings>(DEFAULT_ARTIFACTS);
+  const [showMask, setShowMask] = useState(false);
+  const [cleaned, setCleaned] = useState<Cleaned | null>(null);
+  const [cleaning, setCleaning] = useState(false);
 
   const [cutout, setCutout] = useState<ImageBitmap | null>(null);
   const [removing, setRemoving] = useState(false);
@@ -163,9 +188,10 @@ export default function ImageEditor({
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [exported, setExported] = useState<{ blob: Blob; filename: string } | null>(null);
-  const native = isNativeApp();
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const maskRef = useRef<HTMLCanvasElement>(null);
+  const native = isNativeApp();
 
   /* ---------------------------------------------------------------- */
   /* Crop, rotate and flip                                             */
@@ -206,8 +232,8 @@ export default function ImageEditor({
   /* ---------------------------------------------------------------- */
 
   const snapshot = useMemo<EditSnapshot>(
-    () => ({ adjustments, background, transform, text }),
-    [adjustments, background, transform, text],
+    () => ({ adjustments, background, transform, text, artifacts }),
+    [adjustments, background, transform, text, artifacts],
   );
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
@@ -224,6 +250,7 @@ export default function ImageEditor({
     setBackground(value.background);
     setTransform(value.transform);
     setText(value.text);
+    setArtifacts(value.artifacts);
     setPresetId(null);
   }, []);
 
@@ -293,7 +320,9 @@ export default function ImageEditor({
       background: DEFAULT_BACKGROUND,
       transform: DEFAULT_TRANSFORM,
       text: DEFAULT_TEXT,
+      artifacts: DEFAULT_ARTIFACTS,
     };
+    setShowMask(false);
     applySnapshot(fresh);
     setPresetId('natural');
     committedRef.current = fresh;
@@ -361,6 +390,58 @@ export default function ImageEditor({
   }, [file]);
 
   /* ---------------------------------------------------------------- */
+  /* Artifact removal (blemish cleanup)                                */
+  /* ---------------------------------------------------------------- */
+
+  const cleanedForPreview = cleaned && cleaned.from === transformed ? cleaned : null;
+  const previewSource = cleanedForPreview?.source ?? transformed;
+  const previewCutout =
+    cleanedForPreview && cleanedForPreview.cutoutFrom === transformedCutout
+      ? cleanedForPreview.cutout
+      : transformedCutout;
+
+  useEffect(() => {
+    if (!transformed || artifacts.strength <= 0) {
+      setCleaned(null);
+      setCleaning(false);
+      return;
+    }
+    setCleaning(true);
+    let cancelled = false;
+    let inner = 0;
+    // Debounce slider drags, then let the busy state paint before the
+    // synchronous pixel pass blocks the thread.
+    const timer = window.setTimeout(() => {
+      inner = window.setTimeout(() => {
+        if (cancelled) return;
+        const result = removeArtifacts(transformed, artifacts);
+        if (cancelled) return;
+        if (!result) {
+          setCleaned(null);
+          setCleaning(false);
+          return;
+        }
+        const cut = transformedCutout ? removeArtifacts(transformedCutout, artifacts) : null;
+        if (cancelled) return;
+        setCleaned({
+          from: transformed,
+          cutoutFrom: transformedCutout,
+          source: result.canvas,
+          cutout: cut?.canvas ?? null,
+          mask: result.mask,
+          stats: result.stats,
+        });
+        setCleaning(false);
+      }, 16);
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      window.clearTimeout(inner);
+    };
+  }, [transformed, transformedCutout, artifacts]);
+
+  /* ---------------------------------------------------------------- */
   /* Preview                                                           */
   /* ---------------------------------------------------------------- */
 
@@ -378,8 +459,8 @@ export default function ImageEditor({
       renderComposite(ctx, {
         width: preview.width,
         height: preview.height,
-        source: transformed,
-        foreground: transformedCutout,
+        source: previewSource ?? transformed,
+        foreground: previewCutout,
         background,
         adjustments,
         sharpen: true,
@@ -391,13 +472,29 @@ export default function ImageEditor({
   }, [
     image,
     transformed,
-    transformedCutout,
+    previewSource,
+    previewCutout,
     background,
     adjustments,
     text,
     preview.width,
     preview.height,
   ]);
+
+  useEffect(() => {
+    const canvas = maskRef.current;
+    if (!canvas || !showMask || !cleanedForPreview) return;
+    const width = preview.width;
+    const height = preview.height;
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, width, height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(cleanedForPreview.mask, 0, 0, width, height);
+  }, [showMask, cleanedForPreview, preview.width, preview.height]);
 
   /* ---------------------------------------------------------------- */
   /* Handlers                                                          */
@@ -466,9 +563,16 @@ export default function ImageEditor({
     setExportError(null);
     setExported(null);
     try {
-      const source = renderTransformed(image, transform);
+      let source = renderTransformed(image, transform);
       if (!source) throw new Error('Gagal menyiapkan gambar untuk ekspor.');
-      const foreground = cutout ? renderTransformed(cutout, transform) : null;
+      let foreground = cutout ? renderTransformed(cutout, transform) : null;
+      if (artifacts.strength > 0) {
+        // Full resolution pass: the preview runs on a smaller copy, the export
+        // must match it tone for tone at the real pixel size.
+        await new Promise((resolve) => window.setTimeout(resolve, 30));
+        source = removeArtifacts(source, artifacts)?.canvas ?? source;
+        if (foreground) foreground = removeArtifacts(foreground, artifacts)?.canvas ?? foreground;
+      }
       const blob = await exportImage({
         source,
         foreground,
@@ -488,7 +592,7 @@ export default function ImageEditor({
     } finally {
       setExporting(false);
     }
-  }, [image, cutout, background, adjustments, transform, text, scale, format]);
+  }, [image, cutout, background, adjustments, transform, text, scale, format, artifacts]);
 
   const targetSize = {
     width: Math.round(outputSize.width * scale),
@@ -571,6 +675,13 @@ export default function ImageEditor({
                 className="block max-h-[62vh] max-w-full rounded-lg"
                 style={{ maxWidth: '100%' }}
               />
+              {showMask && cleanedForPreview ? (
+                <canvas
+                  ref={maskRef}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 h-full w-full rounded-lg"
+                />
+              ) : null}
               {compare && url ? (
                 <img
                   src={url}
@@ -581,6 +692,13 @@ export default function ImageEditor({
             </div>
           )}
 
+          {artifacts.strength > 0 && cleanedForPreview ? (
+            <div className="pointer-events-none absolute top-3 left-3">
+              <Badge tone="mint">
+                <EraserIcon className="h-3 w-3" /> Bercak dibersihkan
+              </Badge>
+            </div>
+          ) : null}
           {cutout ? (
             <div className="pointer-events-none absolute bottom-3 left-3">
               <Badge tone="mint">
@@ -656,8 +774,10 @@ export default function ImageEditor({
           <Segmented
             value={tab}
             onChange={setTab}
+            wrap
             options={[
               { value: 'percantik', label: 'Percantik' },
+              { value: 'bercak', label: 'Bercak' },
               { value: 'latar', label: 'Latar' },
               { value: 'teks', label: 'Teks' },
               { value: 'ekspor', label: 'Ekspor' },
@@ -673,6 +793,17 @@ export default function ImageEditor({
                 onPreset={handlePreset}
                 onAuto={handleAuto}
                 autoBusy={autoBusy}
+              />
+            ) : null}
+
+            {tab === 'bercak' ? (
+              <ArtifactsPanel
+                settings={artifacts}
+                onChange={(patch) => setArtifacts((current) => ({ ...current, ...patch }))}
+                stats={cleanedForPreview?.stats ?? null}
+                busy={cleaning}
+                showMask={showMask}
+                onShowMask={setShowMask}
               />
             ) : null}
 

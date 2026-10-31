@@ -13,6 +13,10 @@ dipakai ulang, dengan penyesuaian khusus Android:
 - **AI tetap lokal.** Model dipakai dari cache browser/WebView, tanpa unggahan.
   WebView tidak mendukung *cross-origin isolation*, jadi inferensi berjalan
   single-thread (lebih lambat daripada versi web, tetap berfungsi).
+- **Artifact removal.** Tab **Bercak** membersihkan noda dan bintik dengan
+  filter kekuatan 0–100, ukuran bercak Kecil/Sedang/Besar, dan deteksi tepi
+  (Sobel) yang menjaga detail tetap tajam. Sama seperti versi web: pemrosesan
+  berjalan di perangkat, tanpa server.
 
 ## Kebutuhan
 
@@ -65,20 +69,31 @@ Proyek web sumber tetap di repo [giga-studio](https://github.com/gigafc2026/giga
 Perubahan fitur sebaiknya dilakukan di sana lalu disalin ke sini (folder
 `src/`, `public/`, `index.html`, `vite.config.ts`).
 
-## Rilis Play Store
+## Build rilis (signed)
 
-Build debug sudah ditandatangani dengan debug keystore dan **tidak bisa**
-diunggah ke Play Store. Untuk rilis:
+APK rilis sudah ditandatangani dengan keystore rilis milik proyek ini:
 
 ```bash
-keytool -genkeypair -v -keystore giga-release.jks -alias giga \
-  -keyalg RSA -keysize 2048 -validity 10000
+npm run android:release
 ```
 
-Lalu tambahkan `signingConfigs` di `android/app/build.gradle`, isi
-`android/keystore.properties` (jangan di-commit), dan jalankan
-`./gradlew bundleRelease` untuk menghasilkan AAB. Naikkan `versionCode`/
-`versionName` di `android/app/build.gradle` setiap rilis.
+Hasilnya `android/app/build/outputs/apk/release/app-release.apk`. Gradle membaca
+materi signing dari `android/keystore.properties` bila berkas itu ada; tanpa berkas
+tersebut `assembleRelease` tetap jalan tetapi APK-nya tidak bertanda tangan.
+
+```
+android/giga-release.jks        keystore (alias `giga`, RSA 2048, berlaku ~27 tahun)
+android/keystore.properties     storeFile + storePassword + keyAlias + keyPassword
+```
+
+Keduanya **tidak** masuk repo (`*.jks` dan `keystore.properties` di `.gitignore`).
+Simpan salinan keduanya di tempat aman: kehilangan keystore berarti aplikasi tidak
+bisa diperbarui di Play Store lagi. Jangan pernah menaruhnya di folder publik.
+
+Untuk Play Store jalankan `cd android && ./gradlew bundleRelease` (menghasilkan AAB).
+APK rilis memakai sertifikat berbeda dari APK debug, jadi **hapus** aplikasi versi
+debug di perangkat sebelum memasang APK rilis. Naikkan `versionCode`/`versionName`
+di `android/app/build.gradle` setiap rilis baru.
 
 ## Catatan & batasan
 

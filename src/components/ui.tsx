@@ -152,17 +152,21 @@ export function Segmented<T extends string>({
   value,
   onChange,
   size = 'md',
+  wrap = false,
 }: {
   options: { value: T; label: ReactNode; title?: string }[];
   value: T;
   onChange: (value: T) => void;
   size?: 'sm' | 'md';
+  /** Let the options flow onto a second row when they do not fit. */
+  wrap?: boolean;
 }) {
   return (
     <div
       role="tablist"
       className={cn(
         'inline-flex w-full items-center gap-1 rounded-xl border border-white/8 bg-black/25 p-1',
+        wrap && 'flex-wrap',
         size === 'sm' ? 'text-[12px]' : 'text-[13px]',
       )}
     >
@@ -177,6 +181,7 @@ export function Segmented<T extends string>({
             onClick={() => onChange(option.value)}
             className={cn(
               'flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 font-medium transition-all',
+              wrap && 'min-w-[28%]',
               size === 'sm' ? 'py-1.5' : 'py-2',
               active
                 ? 'bg-white/12 text-white shadow-sm ring-1 ring-white/10'
