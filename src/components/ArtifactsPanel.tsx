@@ -1,12 +1,15 @@
 import {
   ARTIFACT_RADII,
   DEFAULT_ARTIFACTS,
+  DEFAULT_BRUSH_SIZE,
   type ArtifactRadius,
   type ArtifactSettings,
   type ArtifactStats,
 } from '../lib/artifacts';
-import { SectionTitle, Slider, Segmented, Toggle, Noted, cn } from './ui';
-import { CheckIcon, EraserIcon, ResetIcon } from './icons';
+import { Button, SectionTitle, Slider, Segmented, Toggle, Noted, cn } from './ui';
+import { CheckIcon, CloseIcon, EraserIcon, ResetIcon } from './icons';
+
+export type BrushMode = 'off' | 'paint' | 'erase';
 
 export function ArtifactsPanel({
   settings,
@@ -15,6 +18,12 @@ export function ArtifactsPanel({
   busy,
   showMask,
   onShowMask,
+  brush,
+  onBrush,
+  brushSize,
+  onBrushSize,
+  strokeCount,
+  onClearStrokes,
 }: {
   settings: ArtifactSettings;
   onChange: (patch: Partial<ArtifactSettings>) => void;
@@ -22,8 +31,14 @@ export function ArtifactsPanel({
   busy: boolean;
   showMask: boolean;
   onShowMask: (value: boolean) => void;
+  brush: BrushMode;
+  onBrush: (mode: BrushMode) => void;
+  brushSize: number;
+  onBrushSize: (value: number) => void;
+  strokeCount: number;
+  onClearStrokes: () => void;
 }) {
-  const active = settings.strength > 0;
+  const active = settings.strength > 0 || strokeCount > 0;
   const coverage = stats ? Math.round(stats.coverage * 1000) / 10 : 0;
 
   return (
@@ -93,6 +108,55 @@ export function ArtifactsPanel({
         />
       </div>
 
+      <div className="space-y-2.5 rounded-xl border border-white/8 bg-white/3 p-2.5">
+        <SectionTitle hint="Tandai sendiri bagian yang harus dibersihkan.">Sapuan manual</SectionTitle>
+        <Segmented
+          size="sm"
+          value={brush}
+          onChange={(mode: BrushMode) => onBrush(mode)}
+          options={[
+            { value: 'off', label: 'Nonaktif' },
+            { value: 'paint', label: 'Sapu' },
+            { value: 'erase', label: 'Hapus' },
+          ]}
+        />
+        <Slider
+          label="Ukuran kuas"
+          min={0.5}
+          max={8}
+          step={0.5}
+          value={brushSize}
+          defaultValue={DEFAULT_BRUSH_SIZE}
+          suffix="%"
+          onChange={onBrushSize}
+          hint="Sentuh atau seret pada gambar untuk menandai bercak."
+        />
+        <div className="flex items-center justify-between gap-2 text-[11.5px] text-slate-400">
+          <span>
+            {strokeCount === 0 ? (
+              'Belum ada sapuan.'
+            ) : (
+              <>
+                <b className="text-brand-300">{strokeCount}</b> sapuan tersimpan
+              </>
+            )}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-6 px-2 text-[11px]"
+            disabled={strokeCount === 0}
+            onClick={onClearStrokes}
+            icon={<CloseIcon className="h-3 w-3" />}
+          >
+            Hapus semua
+          </Button>
+        </div>
+        <p className="text-[10.5px] leading-snug text-slate-500">
+          Sapuan tetap ada saat ekspor. Memutar atau memotong bingkai mengosongkan sapuan.
+        </p>
+      </div>
+
       <div className="space-y-1.5">
         <Toggle
           checked={settings.edgeGuard}
@@ -122,6 +186,11 @@ export function ArtifactsPanel({
                 {coverage.toFixed(1)}%
               </b>
             </span>
+            {stats.manual > 0 ? (
+              <span className="tabular-nums">
+                manual <b className="text-brand-300">{Math.round(stats.manual * 1000) / 10}%</b>
+              </span>
+            ) : null}
             <span className="tabular-nums">radius {stats.blurRadius}px</span>
             <span className="tabular-nums text-slate-500">{stats.ms} ms</span>
           </div>
@@ -130,7 +199,7 @@ export function ArtifactsPanel({
         )}
       </div>
 
-      {active && stats && stats.coverage === 0 ? (
+      {active && stats && stats.coverage === 0 && strokeCount === 0 ? (
         <Noted>
           Tidak ada bercak yang cocok pada pengaturan ini. Coba naikkan kekuatan atau pilih
           ukuran bercak yang lebih besar.

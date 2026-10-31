@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
 import {
   ASPECTS,
   DEFAULT_ADJUSTMENTS,
@@ -6,6 +14,7 @@ import {
   DEFAULT_TEXT,
   DEFAULT_TRANSFORM,
   analyzeAndEnhance,
+
   exportImage,
   formatBytes,
   loadImageFromFile,
@@ -21,9 +30,12 @@ import {
 } from '../lib/editor';
 import {
   DEFAULT_ARTIFACTS,
+  DEFAULT_BRUSH_SIZE,
+  paintStrokes,
   removeArtifacts,
   type ArtifactSettings,
   type ArtifactStats,
+  type ManualStroke,
 } from '../lib/artifacts';
 import {
   imageDataToBitmap,
@@ -33,7 +45,7 @@ import {
   type SegmentQuality,
 } from '../lib/segmenter';
 import { isNativeApp, saveMedia } from '../lib/save';
-import { ArtifactsPanel } from './ArtifactsPanel';
+import { ArtifactsPanel, type BrushMode } from './ArtifactsPanel';
 import { BackgroundPicker, RemoveBackgroundCard } from './BackgroundPanel';
 import { BeautyPanel } from './BeautyPanel';
 import { TextPanel } from './TextPanel';
@@ -81,12 +93,15 @@ const EXPORT_FORMATS = [
   { value: 'image/webp' as const, label: 'WebP' },
 ];
 
+const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
+
 type EditSnapshot = {
   adjustments: Adjustments;
   background: BackgroundSpec;
   transform: Transform;
   text: TextOverlay;
   artifacts: ArtifactSettings;
+  strokes: ManualStroke[];
 };
 
 function sameAdjustments(a: Adjustments, b: Adjustments): boolean {
@@ -115,7 +130,8 @@ function sameSnapshot(a: EditSnapshot, b: EditSnapshot): boolean {
     a.text.position === b.text.position &&
     a.artifacts.strength === b.artifacts.strength &&
     a.artifacts.radius === b.artifacts.radius &&
-    a.artifacts.edgeGuard === b.artifacts.edgeGuard
+    a.artifacts.edgeGuard === b.artifacts.edgeGuard &&
+    a.strokes === b.strokes
   );
 }
 
@@ -169,6 +185,9 @@ export default function ImageEditor({
   const [transform, setTransform] = useState<Transform>(DEFAULT_TRANSFORM);
   const [text, setText] = useState<TextOverlay>(DEFAULT_TEXT);
   const [artifacts, setArtifacts] = useState<ArtifactSettings>(DEFAULT_ARTIFACTS);
+  const [strokes, setStrokes] = useState<ManualStroke[]>([]);
+  const [brush, setBrush] = useState<BrushMode>('off');
+  const [brushSize, setBrushSize] = useState(DEFAULT_BRUSH_SIZE);
   const [showMask, setShowMask] = useState(false);
   const [cleaned, setCleaned] = useState<Cleaned | null>(null);
   const [cleaning, setCleaning] = useState(false);
@@ -191,6 +210,9 @@ export default function ImageEditor({
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const maskRef = useRef<HTMLCanvasElement>(null);
+  const paintRef = useRef<HTMLCanvasElement>(null);
+  const draftRef = useRef<ManualStroke | null>(null);
+
   const native = isNativeApp();
 
   /* ---------------------------------------------------------------- */
@@ -227,13 +249,23 @@ export default function ImageEditor({
 
   const transformActive = !sameTransform(transform, DEFAULT_TRANSFORM);
 
+  // Manual strokes live in the coordinates of the current frame, so a new
+  // rotation or crop would move them off the spots they were painted on.
+  const frameKey = `${transform.rotate}|${transform.flipH}|${transform.flipV}|${transform.aspect}`;
+  const frameKeyRef = useRef(frameKey);
+  useEffect(() => {
+    if (frameKeyRef.current === frameKey) return;
+    frameKeyRef.current = frameKey;
+    setStrokes((current) => (current.length ? [] : current));
+  }, [frameKey]);
+
   /* ---------------------------------------------------------------- */
   /* Undo / redo                                                       */
   /* ---------------------------------------------------------------- */
 
   const snapshot = useMemo<EditSnapshot>(
-    () => ({ adjustments, background, transform, text, artifacts }),
-    [adjustments, background, transform, text, artifacts],
+    () => ({ adjustments, background, transform, text, artifacts, strokes }),
+    [adjustments, background, transform, text, artifacts, strokes],
   );
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
@@ -251,6 +283,7 @@ export default function ImageEditor({
     setTransform(value.transform);
     setText(value.text);
     setArtifacts(value.artifacts);
+    setStrokes(value.strokes);
     setPresetId(null);
   }, []);
 
@@ -321,8 +354,10 @@ export default function ImageEditor({
       transform: DEFAULT_TRANSFORM,
       text: DEFAULT_TEXT,
       artifacts: DEFAULT_ARTIFACTS,
+      strokes: [],
     };
     setShowMask(false);
+    setBrush('off');
     applySnapshot(fresh);
     setPresetId('natural');
     committedRef.current = fresh;
@@ -401,7 +436,7 @@ export default function ImageEditor({
       : transformedCutout;
 
   useEffect(() => {
-    if (!transformed || artifacts.strength <= 0) {
+    if (!transformed || (artifacts.strength <= 0 && strokes.length === 0)) {
       setCleaned(null);
       setCleaning(false);
       return;
@@ -414,14 +449,16 @@ export default function ImageEditor({
     const timer = window.setTimeout(() => {
       inner = window.setTimeout(() => {
         if (cancelled) return;
-        const result = removeArtifacts(transformed, artifacts);
+        const result = removeArtifacts(transformed, artifacts, strokes);
         if (cancelled) return;
         if (!result) {
           setCleaned(null);
           setCleaning(false);
           return;
         }
-        const cut = transformedCutout ? removeArtifacts(transformedCutout, artifacts) : null;
+        const cut = transformedCutout
+          ? removeArtifacts(transformedCutout, artifacts, strokes)
+          : null;
         if (cancelled) return;
         setCleaned({
           from: transformed,
@@ -439,7 +476,7 @@ export default function ImageEditor({
       window.clearTimeout(timer);
       window.clearTimeout(inner);
     };
-  }, [transformed, transformedCutout, artifacts]);
+  }, [transformed, transformedCutout, artifacts, strokes]);
 
   /* ---------------------------------------------------------------- */
   /* Preview                                                           */
@@ -480,6 +517,16 @@ export default function ImageEditor({
     preview.width,
     preview.height,
   ]);
+
+  // The brush canvas mirrors the preview size; a new frame starts empty.
+  useEffect(() => {
+    draftRef.current = null;
+    const canvas = paintRef.current;
+    if (!canvas) return;
+    if (canvas.width !== preview.width) canvas.width = preview.width;
+    if (canvas.height !== preview.height) canvas.height = preview.height;
+    canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+  }, [brush, preview.width, preview.height]);
 
   useEffect(() => {
     const canvas = maskRef.current;
@@ -557,6 +604,71 @@ export default function ImageEditor({
     setBackground((current) => ({ ...current, kind: 'blur' }));
   }, []);
 
+  /* ---------------------------------------------------------------- */
+  /* Manual brush                                                      */
+  /* ---------------------------------------------------------------- */
+
+  const strokePoint = useCallback((event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = rect.width ? (event.clientX - rect.left) / rect.width : 0;
+    const y = rect.height ? (event.clientY - rect.top) / rect.height : 0;
+    return { x: clamp01(x), y: clamp01(y) };
+  }, []);
+
+  // Red preview of what will be cleaned: committed strokes plus the one being
+  // painted. In erase mode this also shows the map being removed.
+  const renderBrushPreview = useCallback(
+    (draft: ManualStroke | null) => {
+      const canvas = paintRef.current;
+      const ctx = canvas?.getContext('2d');
+      if (!canvas || !ctx) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const visible = draft ? [...strokes, draft] : strokes;
+      if (!visible.length) return;
+      paintStrokes(ctx, visible, canvas.width, canvas.height, 'rgba(255,74,118,0.72)');
+    },
+    [strokes],
+  );
+
+  const startStroke = useCallback(
+    (event: ReactPointerEvent<HTMLCanvasElement>) => {
+      if (brush === 'off') return;
+      event.preventDefault();
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // Synthetic or already-released pointers cannot be captured; dragging
+        // still works through the move handler.
+      }
+      const point = strokePoint(event);
+      draftRef.current = { points: [point], radius: brushSize / 100, erase: brush === 'erase' };
+      renderBrushPreview(draftRef.current);
+    },
+    [brush, brushSize, renderBrushPreview, strokePoint],
+  );
+
+  const extendStroke = useCallback(
+    (event: ReactPointerEvent<HTMLCanvasElement>) => {
+      const draft = draftRef.current;
+      if (!draft) return;
+      const point = strokePoint(event);
+      const last = draft.points[draft.points.length - 1];
+      if (Math.hypot(point.x - last.x, point.y - last.y) < 0.0015) return;
+      draft.points.push(point);
+      renderBrushPreview(draft);
+    },
+    [renderBrushPreview, strokePoint],
+  );
+
+  const finishStroke = useCallback(() => {
+    const draft = draftRef.current;
+    draftRef.current = null;
+    const canvas = paintRef.current;
+    if (canvas) canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+    if (!draft) return;
+    setStrokes((current) => [...current, draft]);
+  }, []);
+
   const handleExport = useCallback(async () => {
     if (!image) return;
     setExporting(true);
@@ -566,12 +678,14 @@ export default function ImageEditor({
       let source = renderTransformed(image, transform);
       if (!source) throw new Error('Gagal menyiapkan gambar untuk ekspor.');
       let foreground = cutout ? renderTransformed(cutout, transform) : null;
-      if (artifacts.strength > 0) {
+      if (artifacts.strength > 0 || strokes.length > 0) {
         // Full resolution pass: the preview runs on a smaller copy, the export
         // must match it tone for tone at the real pixel size.
         await new Promise((resolve) => window.setTimeout(resolve, 30));
-        source = removeArtifacts(source, artifacts)?.canvas ?? source;
-        if (foreground) foreground = removeArtifacts(foreground, artifacts)?.canvas ?? foreground;
+        source = removeArtifacts(source, artifacts, strokes)?.canvas ?? source;
+        if (foreground) {
+          foreground = removeArtifacts(foreground, artifacts, strokes)?.canvas ?? foreground;
+        }
       }
       const blob = await exportImage({
         source,
@@ -592,7 +706,7 @@ export default function ImageEditor({
     } finally {
       setExporting(false);
     }
-  }, [image, cutout, background, adjustments, transform, text, scale, format, artifacts]);
+  }, [image, cutout, background, adjustments, transform, text, scale, format, artifacts, strokes]);
 
   const targetSize = {
     width: Math.round(outputSize.width * scale),
@@ -689,13 +803,35 @@ export default function ImageEditor({
                   className="absolute inset-0 h-full w-full rounded-lg object-contain"
                 />
               ) : null}
+              {brush !== 'off' && !compare ? (
+                <canvas
+                  ref={paintRef}
+                  role="application"
+                  aria-label={
+                    brush === 'erase' ? 'Hapus sapuan manual' : 'Sapukan area bercak manual'
+                  }
+                  onPointerDown={startStroke}
+                  onPointerMove={extendStroke}
+                  onPointerUp={finishStroke}
+                  onPointerCancel={finishStroke}
+                  onPointerLeave={finishStroke}
+                  className="absolute inset-0 h-full w-full cursor-crosshair touch-none rounded-lg"
+                />
+              ) : null}
             </div>
           )}
 
-          {artifacts.strength > 0 && cleanedForPreview ? (
+          {(artifacts.strength > 0 || strokes.length > 0) && cleanedForPreview ? (
             <div className="pointer-events-none absolute top-3 left-3">
               <Badge tone="mint">
                 <EraserIcon className="h-3 w-3" /> Bercak dibersihkan
+              </Badge>
+            </div>
+          ) : null}
+          {brush !== 'off' ? (
+            <div className="pointer-events-none absolute right-3 bottom-3">
+              <Badge tone="brand">
+                {brush === 'erase' ? 'Hapus sapuan' : 'Sapu bercak'} · seret pada gambar
               </Badge>
             </div>
           ) : null}
@@ -804,6 +940,12 @@ export default function ImageEditor({
                 busy={cleaning}
                 showMask={showMask}
                 onShowMask={setShowMask}
+                brush={brush}
+                onBrush={setBrush}
+                brushSize={brushSize}
+                onBrushSize={setBrushSize}
+                strokeCount={strokes.length}
+                onClearStrokes={() => setStrokes([])}
               />
             ) : null}
 

@@ -15,8 +15,11 @@ dipakai ulang, dengan penyesuaian khusus Android:
   single-thread (lebih lambat daripada versi web, tetap berfungsi).
 - **Artifact removal.** Tab **Bercak** membersihkan noda dan bintik dengan
   filter kekuatan 0–100, ukuran bercak Kecil/Sedang/Besar, dan deteksi tepi
-  (Sobel) yang menjaga detail tetap tajam. Sama seperti versi web: pemrosesan
-  berjalan di perangkat, tanpa server.
+  (Sobel) yang menjaga detail tetap tajam. Ada juga **sapuan manual**: kuas
+  (0,5–8% sisi pendek) untuk menandai sendiri area bercak, kuas **Hapus** untuk
+  membatalkan sebagian sapuan, dan tombol hapus semua. Sapuan mengikuti jari
+  di layar sentuh dan tetap berlaku saat ekspor.
+  Sama seperti versi web: pemrosesan berjalan di perangkat, tanpa server.
 
 ## Kebutuhan
 

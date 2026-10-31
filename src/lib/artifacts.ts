@@ -1,5 +1,5 @@
 /**
- * Artifact removal — automatic blemish / spot cleanup.
+ * Artifact removal — automatic blemish / spot cleanup, plus a manual brush.
  *
  * The pipeline works in two resolutions:
  *
@@ -12,6 +12,10 @@
  *  2. The blend runs at full resolution, bilinearly sampling the mask and the
  *     local averages. Pixels outside the mask are skipped, so a clean photo
  *     costs almost nothing.
+ *
+ * Manual strokes are kept in normalized image space (0–1 on both axes) and
+ * rasterized into the same mask, so a brush mark made on the small preview
+ * lands on the exact same spot in a full-resolution export.
  */
 
 import { clamp, sourceSize } from './editor';
@@ -29,6 +33,21 @@ export type ArtifactSettings = {
   edgeGuard: boolean;
 };
 
+/** A brush stroke painted by the user, in normalized image space. */
+export type ManualStroke = {
+  points: { x: number; y: number }[];
+  /** Brush radius as a fraction of the image's short side. */
+  radius: number;
+  /** Removes earlier strokes instead of adding to the mask. */
+  erase?: boolean;
+};
+
+/** Default brush radius (2.5% of the short side). */
+export const DEFAULT_BRUSH_SIZE = 2.5;
+
+/** Blemishes under the brush are filled almost completely. */
+const MANUAL_AMOUNT = 0.94;
+
 export const DEFAULT_ARTIFACTS: ArtifactSettings = {
   strength: 0,
   radius: 'sedang',
@@ -45,6 +64,8 @@ export const ARTIFACT_RADII: { id: ArtifactRadius; label: string; factor: number
 export type ArtifactStats = {
   /** Share of the analysis pixels flagged as blemish (0–1). */
   coverage: number;
+  /** Share of the analysis pixels that came from manual strokes (0–1). */
+  manual: number;
   /** Strongest mask value found (0–1). */
   peak: number;
   /** Wall-clock time of the last run, in milliseconds. */
@@ -157,15 +178,75 @@ function makeCanvas(width: number, height: number, readFrequently = false) {
 }
 
 /**
+ * Draws manual strokes onto any 2D context. Used both for the white mask that
+ * feeds the inpainting and for the red brush preview on screen.
+ */
+export function paintStrokes(
+  ctx: CanvasRenderingContext2D,
+  strokes: ManualStroke[],
+  width: number,
+  height: number,
+  color: string,
+): void {
+  const short = Math.min(width, height);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+
+  for (const stroke of strokes) {
+    const [first, ...rest] = stroke.points;
+    if (!first) continue;
+    ctx.globalCompositeOperation = stroke.erase ? 'destination-out' : 'source-over';
+    ctx.lineWidth = Math.max(1, stroke.radius * 2 * short);
+    if (!rest.length) {
+      // A single tap still marks a spot.
+      ctx.beginPath();
+      ctx.arc(first.x * width, first.y * height, ctx.lineWidth / 2, 0, Math.PI * 2);
+      ctx.fill();
+      continue;
+    }
+    ctx.beginPath();
+    ctx.moveTo(first.x * width, first.y * height);
+    for (const point of rest) ctx.lineTo(point.x * width, point.y * height);
+    ctx.stroke();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+/**
+ * Paints the manual strokes into a mask at `width × height`, using the 2D
+ * canvas as the stroke rasterizer. Returns one 0–1 value per pixel.
+ */
+function rasterizeStrokes(
+  strokes: ManualStroke[],
+  width: number,
+  height: number,
+): Float32Array | null {
+  const plane = new Float32Array(width * height);
+  if (!strokes.length) return plane;
+  const { ctx } = makeCanvas(width, height, true);
+  if (!ctx) return null;
+
+  paintStrokes(ctx, strokes, width, height, '#ffffff');
+
+  const data = ctx.getImageData(0, 0, width, height).data;
+  for (let i = 0; i < plane.length; i++) plane[i] = data[i * 4 + 3] / 255;
+  return plane;
+}
+
+/**
  * Returns a cleaned copy of `source` at the same pixel size, plus the blemish
  * mask. `null` when the filter is off or the source cannot be read.
  */
 export function removeArtifacts(
   source: CanvasImageSource,
   settings: ArtifactSettings,
+  strokes: ManualStroke[] = [],
 ): ArtifactResult | null {
   const strength = clamp(Math.round(settings.strength), 0, 100);
-  if (strength <= 0) return null;
+  // Manual strokes work on their own, even with the automatic filter off.
+  if (strength <= 0 && !strokes.length) return null;
 
   const { width: sw, height: sh } = sourceSize(source as Parameters<typeof sourceSize>[0]);
   if (!sw || !sh) return null;
@@ -228,40 +309,74 @@ export function removeArtifacts(
   /* 3. Edge map + blemish mask                                        */
   /* ---------------------------------------------------------------- */
 
-  const edges = settings.edgeGuard ? sobelMagnitude(meanLuma, aw, ah) : null;
-
-  const thresholdHigh = 30 - 22 * s;
-  const thresholdLow = thresholdHigh * 0.4;
   const maskPlane = new Float32Array(count);
 
-  for (let i = 0, p = 0; i < count; i++, p += 4) {
-    const luma = 0.2126 * px[p] + 0.7152 * px[p + 1] + 0.0722 * px[p + 2];
-    let weight = smoothstep(thresholdLow, thresholdHigh, Math.abs(luma - meanLuma[i]));
-    if (weight <= 0) continue;
-    if (edges) {
-      // Structure survives the box blur, blemishes do not: high gradient means
-      // a real edge, so keep the original pixels there.
-      weight *= 1 - smoothstep(12, 44, edges[i]);
+  if (strength > 0) {
+    const edges = settings.edgeGuard ? sobelMagnitude(meanLuma, aw, ah) : null;
+    const thresholdHigh = 30 - 22 * s;
+    const thresholdLow = thresholdHigh * 0.4;
+
+    for (let i = 0, p = 0; i < count; i++, p += 4) {
+      const luma = 0.2126 * px[p] + 0.7152 * px[p + 1] + 0.0722 * px[p + 2];
+      let weight = smoothstep(thresholdLow, thresholdHigh, Math.abs(luma - meanLuma[i]));
+      if (weight <= 0) continue;
+      if (edges) {
+        // Structure survives the box blur, blemishes do not: high gradient means
+        // a real edge, so keep the original pixels there.
+        weight *= 1 - smoothstep(12, 44, edges[i]);
+      }
+      if (weight > 0) maskPlane[i] = weight;
     }
-    if (weight > 0) maskPlane[i] = weight;
+
+    const feather = Math.max(1, Math.round(blurRadius * 0.6));
+    const maskBlur = new Float32Array(count);
+    boxBlurPlane(maskPlane, aw, ah, feather, maskBlur);
+    // Two passes keep the transition smooth without letting it creep too far.
+    boxBlurPlane(maskBlur, aw, ah, feather, maskPlane);
+
+    for (let i = 0; i < count; i++) {
+      // Curved response: blemish cores are filled completely, faint halos stay
+      // subtle, and untouched pixels remain exactly zero.
+      const m = clamp(maskPlane[i], 0, 1);
+      maskPlane[i] = 1 - (1 - m) * (1 - m);
+    }
   }
 
-  const feather = Math.max(1, Math.round(blurRadius * 0.6));
-  const maskBlur = new Float32Array(count);
-  boxBlurPlane(maskPlane, aw, ah, feather, maskBlur);
-  // Two passes keep the transition smooth without letting it creep too far.
-  boxBlurPlane(maskBlur, aw, ah, feather, maskPlane);
+  /* ---------------------------------------------------------------- */
+  /* 3b. Manual brush mask                                             */
+  /* ---------------------------------------------------------------- */
 
+  let manualPlane: Float32Array | null = null;
+  const manualRadius =
+    strokes.reduce((widest, stroke) => Math.max(widest, stroke.radius), 0) * Math.min(aw, ah);
+
+  if (strokes.length) {
+    const painted = rasterizeStrokes(strokes, aw, ah);
+    if (painted) {
+      // A light feather replaces the hard disc edge with a soft transition, so
+      // a painted patch never shows a visible rim against the surroundings.
+      const paintFeather = Math.max(1, Math.round(manualRadius * 0.22));
+      const feathered = new Float32Array(count);
+      boxBlurPlane(painted, aw, ah, paintFeather, feathered);
+      manualPlane = feathered;
+      for (let i = 0; i < count; i++) {
+        if (feathered[i] > maskPlane[i]) maskPlane[i] = feathered[i];
+      }
+    }
+  }
+
+  const autoAmount = 0.55 + 0.45 * s;
+  const amountPlane = new Float32Array(count);
   let flagged = 0;
+  let manualFlagged = 0;
   let peak = 0;
   for (let i = 0; i < count; i++) {
-    // Curved response: blemish cores are filled completely, faint halos stay
-    // subtle, and untouched pixels remain exactly zero.
     const m = clamp(maskPlane[i], 0, 1);
-    const boosted = 1 - (1 - m) * (1 - m);
-    maskPlane[i] = boosted;
-    if (boosted > 0.35) flagged++;
-    if (boosted > peak) peak = boosted;
+    const painted = manualPlane ? manualPlane[i] : 0;
+    if (m > 0.35) flagged++;
+    if (painted > 0.35) manualFlagged++;
+    if (m > peak) peak = m;
+    amountPlane[i] = Math.max(m * autoAmount, painted * MANUAL_AMOUNT);
   }
 
   /* ---------------------------------------------------------------- */
@@ -273,7 +388,16 @@ export function removeArtifacts(
   // flagged pixel, so the spot is filled from intact surroundings.
   // A wider radius is required here: at the spot's own scale the window is
   // almost entirely blemish, leaving nothing clean to sample from.
-  const fillRadius = Math.max(blurRadius + 2, Math.round(blurRadius * 1.9));
+  // Manual paint can be wider than the automatic radius, so the clean context
+  // grows with it — otherwise a broad stroke would only sample the patch.
+  const shortSide = Math.min(aw, ah);
+  const fillRadius = Math.max(
+    blurRadius + 2,
+    Math.min(
+      Math.round(shortSide * 0.2),
+      Math.max(Math.round(blurRadius * 1.9), Math.round(manualRadius * 1.8)),
+    ),
+  );
   const keep = new Float32Array(count);
   const keepBlur = new Float32Array(count);
   const weightAt = (i: number) => {
@@ -316,7 +440,6 @@ export function removeArtifacts(
     wx0[x] = 1 - wx1[x];
   }
 
-  const amount = 0.55 + 0.45 * s;
   for (let y = 0; y < sh; y++) {
     const fy = clamp(((y + 0.5) * ah) / sh - 0.5, 0, ah - 1);
     const y0 = Math.floor(fy);
@@ -333,15 +456,15 @@ export function removeArtifacts(
       const bx0 = wx0[x];
       const bx1 = wx1[x];
 
-      const mask =
-        (maskPlane[rowA + a0] * bx0 + maskPlane[rowA + a1] * bx1) * wy0 +
-        (maskPlane[rowB + a0] * bx0 + maskPlane[rowB + a1] * bx1) * wy1;
-      if (mask <= 0.004) continue;
+      const blend =
+        (amountPlane[rowA + a0] * bx0 + amountPlane[rowA + a1] * bx1) * wy0 +
+        (amountPlane[rowB + a0] * bx0 + amountPlane[rowB + a1] * bx1) * wy1;
+      if (blend <= 0.004) continue;
 
       const alpha = out[idx + 3];
       if (alpha < 6) continue;
 
-      let t = mask * amount * (alpha / 255);
+      let t = blend * (alpha / 255);
       if (t > 0.95) t = 0.95;
 
       for (let c = 0; c < 3; c++) {
@@ -375,6 +498,7 @@ export function removeArtifacts(
     mask: overlay.canvas,
     stats: {
       coverage: flagged / count,
+      manual: manualFlagged / count,
       peak,
       ms: Math.round(finished - started),
       blurRadius,
