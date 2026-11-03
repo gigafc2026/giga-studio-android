@@ -1,8 +1,9 @@
 apply plugin: 'com.android.application'
 
-// Release signing material lives outside version control: android/keystore.properties
-// (passwords) + android/giga-release.jks. Without them a release build stays unsigned.
-def keystorePropertiesFile = rootProject.file('keystore.properties')
+// Release signing material lives in android/signing/ and is committed on purpose:
+// this app is private, so every build machine needs the keystore. Without the
+// properties file a release build still succeeds, just unsigned.
+def keystorePropertiesFile = rootProject.file('signing/keystore.properties')
 def keystoreProperties = new Properties()
 if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(new FileInputStream(keystorePropertiesFile))

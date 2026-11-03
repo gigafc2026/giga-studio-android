@@ -84,29 +84,40 @@ Perubahan fitur sebaiknya dilakukan di sana lalu disalin ke sini (folder
 
 ## Build rilis (signed)
 
-APK rilis sudah ditandatangani dengan keystore rilis milik proyek ini:
+Karena aplikasi ini privat, keystore rilis disimpan bersama repo di direktori
+terpisah agar build rilis bisa direproduksi di mesin/agen mana pun:
+
+```
+android/signing/giga-release.jks     keystore (alias `giga`, RSA 2048, berlaku ~27 tahun)
+android/signing/keystore.properties  storeFile + storePassword + keyAlias + keyPassword
+```
 
 ```bash
 npm run android:release
 ```
 
 Hasilnya `android/app/build/outputs/apk/release/app-release.apk`. Gradle membaca
-materi signing dari `android/keystore.properties` bila berkas itu ada; tanpa berkas
-tersebut `assembleRelease` tetap jalan tetapi APK-nya tidak bertanda tangan.
+`android/signing/keystore.properties`; tanpa berkas itu `assembleRelease` tetap jalan
+tetapi APK-nya tidak bertanda tangan. Verifikasi sertifikatnya dengan:
 
-```
-android/giga-release.jks        keystore (alias `giga`, RSA 2048, berlaku ~27 tahun)
-android/keystore.properties     storeFile + storePassword + keyAlias + keyPassword
+```bash
+$ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs \
+  android/app/build/outputs/apk/release/app-release.apk
 ```
 
-Keduanya **tidak** masuk repo (`*.jks` dan `keystore.properties` di `.gitignore`).
-Simpan salinan keduanya di tempat aman: kehilangan keystore berarti aplikasi tidak
-bisa diperbarui di Play Store lagi. Jangan pernah menaruhnya di folder publik.
+Folder `android/signing/` **sengaja** dikecualikan dari `.gitignore` (yang mengabaikan
+`*.jks` dan `*.keystore`). Konsekuensinya: repo **wajib tetap privat** — siapa pun yang
+bisa membaca repo bisa menandatangani pembaruan aplikasi. Simpan juga salinan folder
+ini di tempat aman (password manager/vault); kehilangan keystore berarti aplikasi tidak
+bisa diperbarui lagi. Bila repo pernah dibuat publik atau keystore bocor, buat keystore
+baru, naikkan versi, dan rotasi.
+
+Sertifikat rilis ini berbeda dari build debug maupun APK rilis 1.0–1.2, jadi **hapus**
+aplikasi versi lama di perangkat sebelum memasang APK rilis. Untuk Play Store, keystore
+ini menjadi kunci upload resmi — aktifkan Play App Signing saat unggah pertama.
 
 Untuk Play Store jalankan `cd android && ./gradlew bundleRelease` (menghasilkan AAB).
-APK rilis memakai sertifikat berbeda dari APK debug, jadi **hapus** aplikasi versi
-debug di perangkat sebelum memasang APK rilis. Naikkan `versionCode`/`versionName`
-di `android/app/build.gradle` setiap rilis baru.
+Naikkan `versionCode`/`versionName` di `android/app/build.gradle` setiap rilis baru.
 
 ## Catatan & batasan
 
