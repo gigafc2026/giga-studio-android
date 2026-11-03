@@ -84,18 +84,22 @@ function modelNamesInBundle(): Promise<string[] | null> {
   return availableModels;
 }
 
-/** Candidate models for `quality`, preferring names the bundle really contains. */
+/**
+ * Candidate models for `quality`: the naming schemes in order, then any extra
+ * name the bundled manifest ships. Order matters — an installed 1.4.x build only
+ * accepts `small`/`medium`, while 1.5+ accepts `isnet_*`, so the first candidate
+ * is rejected instantly by zod (no download) and the next one is tried.
+ */
 async function candidatesFor(quality: SegmentQuality): Promise<string[]> {
   const pinned = resolvedModel[quality];
   if (pinned) return [pinned];
 
-  const available = await modelNamesInBundle();
   const preferred = MODEL_CANDIDATES[quality];
+  const available = await modelNamesInBundle();
   if (!available) return preferred;
 
-  const present = preferred.filter((name) => available.includes(name));
-  const rest = available.filter((name) => !present.includes(name));
-  return [...present, ...rest];
+  const extra = available.filter((name) => !preferred.includes(name));
+  return [...preferred, ...extra];
 }
 
 function webGpuAvailable(): boolean {
