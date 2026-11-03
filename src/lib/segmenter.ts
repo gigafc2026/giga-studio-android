@@ -20,6 +20,25 @@ let gpuRejected = false;
 let gpuChecked: boolean | null = null;
 let lastInferenceMs = 0;
 
+/**
+ * Published builds of @imgly/background-removal disagree on model names: some
+ * only accept `small` / `medium`, older ones only `isnet_quint8` / `isnet_fp16`.
+ * Each quality therefore carries a list of candidates, tried in order, and the
+ * first one the installed build accepts is remembered.
+ */
+const MODEL_CANDIDATES: Record<SegmentQuality, string[]> = {
+  fast: ['small', 'isnet_quint8'],
+  standard: ['medium', 'isnet_fp16', 'isnet'],
+};
+
+const resolvedModel: Partial<Record<SegmentQuality, string>> = {};
+
+/** True for the library's zod "unknown model name" validation error. */
+function isModelNameError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /invalid_enum_value|invalid enum value|unrecognized key/i.test(message) && /model/i.test(message);
+}
+
 function webGpuAvailable(): boolean {
   return typeof navigator !== 'undefined' && 'gpu' in navigator;
 }
@@ -107,9 +126,8 @@ async function runOnce(
   onProgress?: (progress: SegmentProgress) => void,
 ): Promise<ImageData> {
   const startedAt = performance.now();
-  const config: Config = {
+  const config: Omit<Config, 'model'> = {
     device,
-    model: quality === 'fast' ? 'isnet_quint8' : 'isnet_fp16',
     output: { format: 'image/x-rgba8' },
     progress: (key: string, current: number, total: number) => {
       const ratio = total > 0 ? Math.min(1, current / total) : 0;
@@ -136,7 +154,27 @@ async function runOnce(
   const input = new Blob([imageData.data], {
     type: `image/x-rgba8;width=${imageData.width};height=${imageData.height}`,
   });
-  const blob = await removeBackground(input, config);
+  const candidates = resolvedModel[quality]
+    ? [resolvedModel[quality] as string]
+    : MODEL_CANDIDATES[quality];
+  let blob: Blob | null = null;
+  let failure: unknown = null;
+
+  for (const candidate of candidates) {
+    try {
+      blob = await removeBackground(input, { ...config, model: candidate as Config['model'] });
+      resolvedModel[quality] = candidate;
+      break;
+    } catch (error) {
+      // Wrong model name for this build: try the next naming scheme.
+      if (!isModelNameError(error)) throw error;
+      failure = error;
+    }
+  }
+
+  if (!blob) {
+    throw failure instanceof Error ? failure : new Error('Model segmentasi tidak dikenali.');
+  }
   lastInferenceMs = Math.round(performance.now() - startedAt);
 
   // `image/x-rgba8` blobs carry raw pixels: width & height come from the MIME
@@ -201,10 +239,21 @@ async function preloadModel(config: Config): Promise<void> {
  * inference (and the per-frame time estimate) is not skewed by model load.
  */
 export async function warmUpSegmentation(quality: SegmentQuality = 'standard'): Promise<void> {
-  const model = quality === 'fast' ? 'isnet_quint8' : 'isnet_fp16';
   const attempt = async (device: 'gpu' | 'cpu') => {
-    const config: Config = { device, model, output: { format: 'image/x-rgba8' } };
-    await preloadModel(config);
+    for (const candidate of MODEL_CANDIDATES[quality]) {
+      const config: Config = {
+        device,
+        model: candidate as Config['model'],
+        output: { format: 'image/x-rgba8' },
+      };
+      try {
+        await preloadModel(config);
+        resolvedModel[quality] = candidate;
+        return;
+      } catch (error) {
+        if (!isModelNameError(error)) throw error;
+      }
+    }
   };
 
   if (!(await canUseGpu())) {
