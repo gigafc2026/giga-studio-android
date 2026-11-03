@@ -33,6 +33,15 @@ const MODEL_CANDIDATES: Record<SegmentQuality, string[]> = {
 
 const resolvedModel: Partial<Record<SegmentQuality, string>> = {};
 
+/**
+ * Windows/Electron serves the ONNX runtime and the model blobs from the app
+ * itself (`app://bundle/onnxruntime-web/...`, `app://bundle/models/...`). Inside
+ * a browser the library keeps using its CDN default, which is what the Android
+ * build relies on.
+ */
+const desktopPublicPath =
+  typeof window !== 'undefined' && window.giga ? 'app://bundle/' : undefined;
+
 /** True for the library's zod "unknown model name" validation error. */
 function isModelNameError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
@@ -128,6 +137,7 @@ async function runOnce(
   const startedAt = performance.now();
   const config: Omit<Config, 'model'> = {
     device,
+    ...(desktopPublicPath ? { publicPath: desktopPublicPath } : {}),
     output: { format: 'image/x-rgba8' },
     progress: (key: string, current: number, total: number) => {
       const ratio = total > 0 ? Math.min(1, current / total) : 0;
@@ -244,6 +254,7 @@ export async function warmUpSegmentation(quality: SegmentQuality = 'standard'): 
       const config: Config = {
         device,
         model: candidate as Config['model'],
+        ...(desktopPublicPath ? { publicPath: desktopPublicPath } : {}),
         output: { format: 'image/x-rgba8' },
       };
       try {
