@@ -1,4 +1,4 @@
-import { preload, removeBackground, type Config } from '@imgly/background-removal';
+import { removeBackground, type Config } from '@imgly/background-removal';
 
 export type SegmentQuality = 'fast' | 'standard';
 
@@ -177,6 +177,26 @@ export async function imageDataToBitmap(data: ImageData): Promise<ImageBitmap> {
 }
 
 /**
+ * `preload` is exported by recent builds of @imgly/background-removal but not by
+ * every published release, and a named import breaks `tsc` ("has no exported
+ * member 'preload'") as soon as the installed build lacks it. Look it up at
+ * runtime instead, and fall back to a tiny inference that warms the runtime and
+ * pulls the model into cache exactly the same way.
+ */
+async function preloadModel(config: Config): Promise<void> {
+  const module = (await import('@imgly/background-removal')) as unknown as {
+    preload?: (configuration?: Config) => Promise<void>;
+  };
+  if (typeof module.preload === 'function') {
+    await module.preload(config);
+    return;
+  }
+  const pixels = new Uint8ClampedArray(32 * 32 * 4).fill(128);
+  const probe = new Blob([pixels], { type: 'image/x-rgba8;width=32;height=32' });
+  await removeBackground(probe, config);
+}
+
+/**
  * Downloads and initialises the model ahead of time so the first real
  * inference (and the per-frame time estimate) is not skewed by model load.
  */
@@ -184,7 +204,7 @@ export async function warmUpSegmentation(quality: SegmentQuality = 'standard'): 
   const model = quality === 'fast' ? 'isnet_quint8' : 'isnet_fp16';
   const attempt = async (device: 'gpu' | 'cpu') => {
     const config: Config = { device, model, output: { format: 'image/x-rgba8' } };
-    await preload(config);
+    await preloadModel(config);
   };
 
   if (!(await canUseGpu())) {
