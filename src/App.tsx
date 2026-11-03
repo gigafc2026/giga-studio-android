@@ -162,7 +162,7 @@ export default function App() {
 
       <footer className="border-t border-white/6 py-4">
         <div className="mx-auto flex w-full max-w-[1520px] flex-col items-center justify-between gap-2 px-4 text-[11px] text-slate-500 sm:flex-row">
-          <p>Giga Studio · editor foto, video & audio bertenaga AI di browser.</p>
+          <p>Giga Studio · editor foto, video & audio bertenaga AI di perangkat Anda.</p>
           <p className="flex items-center gap-1.5">
             <CpuIcon className="h-3 w-3" /> Segmentasi IS-Net · tidak ada berkas yang diunggah
           </p>
@@ -372,7 +372,7 @@ function Landing({ mode, onFile }: { mode: Mode; onFile: (file: File) => void })
                 <ShieldIcon className="h-3.5 w-3.5 text-emerald-300" /> Privat secara desain
               </p>
               <p className="text-[11px] leading-relaxed text-slate-400">
-                Model AI diunduh sekali ke cache browser. Foto dan video tidak pernah meninggalkan
+                Model AI diunduh sekali ke cache aplikasi. Foto dan video tidak pernah meninggalkan
                 perangkat.
               </p>
             </div>

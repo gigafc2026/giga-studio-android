@@ -1,5 +1,14 @@
 @import 'tailwindcss';
 
+/*
+ * Sumber eksplisit. Deteksi otomatis Tailwind melewati berkas yang di-gitignore,
+ * dan build Windows mengambil `src/` + `index.html` hasil sync yang memang tidak
+ * di-commit di repo itu — tanpa dua baris ini hampir semua utility hilang dan
+ * tampilan jadi berantakan. Menuliskannya eksplisit membuat kedua build sama.
+ */
+@source './**/*.{ts,tsx}';
+@source '../index.html';
+
 @theme {
   --color-ink-950: #07070c;
   --color-ink-900: #0b0b12;
