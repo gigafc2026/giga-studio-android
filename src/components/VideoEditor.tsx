@@ -14,6 +14,13 @@ import {
   type BackgroundSpec,
 } from '../lib/editor';
 import {
+  DEFAULT_AUDIO,
+  audioGainAt,
+  isAudioDefault,
+  normalizeAudio,
+  type AudioSettings,
+} from '../lib/audio';
+import {
   getLastInferenceMs,
   imageDataToBitmap,
   imageSourceToImageData,
@@ -43,6 +50,7 @@ import {
   FilmIcon,
   PauseIcon,
   PlayIcon,
+  ResetIcon,
   ScissorsIcon,
   SparklesIcon,
   WandIcon,
@@ -82,6 +90,7 @@ export default function VideoEditor({ file, onReplace }: { file: File; onReplace
   const [trim, setTrim] = useState({ start: 0, end: 0 });
   const [aspect, setAspect] = useState<AspectId>('original');
   const [includeAudio, setIncludeAudio] = useState(true);
+  const [audioSettings, setAudioSettings] = useState<AudioSettings>(DEFAULT_AUDIO);
 
   const [adjustments, setAdjustments] = useState<Adjustments>(DEFAULT_ADJUSTMENTS);
   const [presetId, setPresetId] = useState<string | null>('natural');
@@ -211,6 +220,22 @@ export default function VideoEditor({ file, onReplace }: { file: File; onReplace
     return () => window.clearInterval(id);
   }, [playing, trim.start, trim.end]);
 
+  // Mirror the export envelope in the preview so volume/fades can be heard.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const clip = Math.max(0.01, trim.end - trim.start);
+    if (!includeAudio) {
+      video.volume = 0;
+      return;
+    }
+    const position = Math.max(0, Math.min(video.currentTime - trim.start, clip));
+    video.volume = Math.max(
+      0,
+      Math.min(1, audioGainAt(position, clip, normalizeAudio(audioSettings))),
+    );
+  }, [audioSettings, includeAudio, trim.start, trim.end, currentTime]);
+
   const handleAdjust = useCallback((patch: Partial<Adjustments>) => {
     setAdjustments((current) => ({ ...current, ...patch }));
     setPresetId(null);
@@ -327,6 +352,7 @@ export default function VideoEditor({ file, onReplace }: { file: File; onReplace
 
   const clipDuration = Math.max(0, trim.end - trim.start);
   const estimatedFrames = Math.round(clipDuration * fps);
+  const fadeMax = Math.max(0.1, Math.min(15, clipDuration || 15));
 
   const handleExport = useCallback(async () => {
     const video = videoRef.current;
@@ -352,6 +378,7 @@ export default function VideoEditor({ file, onReplace }: { file: File; onReplace
         aiBackground: aiMode,
         quality,
         includeAudio,
+        audio: audioSettings,
         onProgress: setExportProgress,
         signal: controller.signal,
       });
@@ -382,6 +409,7 @@ export default function VideoEditor({ file, onReplace }: { file: File; onReplace
     aiMode,
     quality,
     includeAudio,
+    audioSettings,
   ]);
 
   return (
@@ -763,13 +791,83 @@ export default function VideoEditor({ file, onReplace }: { file: File; onReplace
                   />
                 </div>
 
+                <div
+                  className={`space-y-3 rounded-xl border border-white/8 bg-white/3 p-3 transition-opacity ${
+                    includeAudio ? '' : 'opacity-60'
+                  }`}
+                >
+                  <SectionTitle
+                    hint={
+                      includeAudio
+                        ? 'Diterapkan ke audio asli saat ekspor'
+                        : 'Aktifkan audio asli di bawah untuk memakai pengaturan ini'
+                    }
+                  >
+                    Volume & fade
+                  </SectionTitle>
+                  <Slider
+                    label="Volume"
+                    min={0}
+                    max={200}
+                    step={1}
+                    defaultValue={100}
+                    value={audioSettings.volume}
+                    suffix="%"
+                    onChange={(value) =>
+                      setAudioSettings((current) => ({ ...current, volume: value }))
+                    }
+                    hint="0% hening · 100% asli · 200% (+6 dB)"
+                  />
+                  <Slider
+                    label="Fade in"
+                    min={0}
+                    max={fadeMax}
+                    step={0.1}
+                    defaultValue={0}
+                    value={audioSettings.fadeIn}
+                    suffix=" s"
+                    onChange={(value) =>
+                      setAudioSettings((current) => ({ ...current, fadeIn: value }))
+                    }
+                  />
+                  <Slider
+                    label="Fade out"
+                    min={0}
+                    max={fadeMax}
+                    step={0.1}
+                    defaultValue={0}
+                    value={audioSettings.fadeOut}
+                    suffix=" s"
+                    onChange={(value) =>
+                      setAudioSettings((current) => ({ ...current, fadeOut: value }))
+                    }
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] leading-snug text-slate-500">
+                      {clipDuration > 0 &&
+                      audioSettings.fadeIn + audioSettings.fadeOut > clipDuration
+                        ? 'Fade lebih panjang dari klip — keduanya diperkecil otomatis.'
+                        : `Klip ${clipDuration.toFixed(1)} s`}
+                    </p>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={isAudioDefault(audioSettings)}
+                      onClick={() => setAudioSettings(DEFAULT_AUDIO)}
+                      icon={<ResetIcon className="h-3.5 w-3.5" />}
+                    >
+                      Reset
+                    </Button>
+                  </div>
+                </div>
+
                 <Toggle
                   checked={includeAudio}
                   onChange={setIncludeAudio}
                   label="Sertakan audio asli"
                   description={
                     includeAudio
-                      ? 'Audio klip asli dipotong mengikuti trim.'
+                      ? 'Audio klip asli dipotong mengikuti trim, volume & fade.'
                       : 'Ekspor video tanpa suara.'
                   }
                 />

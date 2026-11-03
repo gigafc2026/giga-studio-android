@@ -1,9 +1,11 @@
 import { useCallback, useState, type ReactNode } from 'react';
+import AudioEditor from './components/AudioEditor';
 import ImageEditor from './components/ImageEditor';
 import VideoEditor from './components/VideoEditor';
 import { Badge, Button, Dropzone, Noted, cn } from './components/ui';
 import {
   CpuIcon,
+  DownloadIcon,
   EraserIcon,
   FilmIcon,
   ImageIcon,
@@ -14,21 +16,25 @@ import {
   TypeIcon,
   UploadIcon,
   WandIcon,
+  WaveIcon,
   ZapIcon,
 } from './components/icons';
 
-type Mode = 'image' | 'video';
+type Mode = 'image' | 'video' | 'audio';
 
 const IMAGE_LIMIT = 60 * 1024 * 1024;
 const VIDEO_LIMIT = 500 * 1024 * 1024;
+const AUDIO_LIMIT = 50 * 1024 * 1024;
 
 export default function App() {
   const [mode, setMode] = useState<Mode>('image');
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [audioFile, setAudioFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const activeFile = mode === 'image' ? imageFile : videoFile;
+  const activeFile =
+    mode === 'image' ? imageFile : mode === 'video' ? videoFile : audioFile;
 
   const handleFile = useCallback(
     (file: File) => {
@@ -43,7 +49,7 @@ export default function App() {
           return;
         }
         setImageFile(file);
-      } else {
+      } else if (mode === 'video') {
         if (!file.type.startsWith('video/')) {
           setError('Berkas itu bukan video. Pilih MP4, WebM, atau MOV.');
           return;
@@ -53,6 +59,18 @@ export default function App() {
           return;
         }
         setVideoFile(file);
+      } else {
+        const looksAudio =
+          file.type.startsWith('audio/') || /\.(mp3|wav)$/i.test(file.name);
+        if (!looksAudio) {
+          setError('Berkas itu bukan audio. Pilih MP3 atau WAV.');
+          return;
+        }
+        if (file.size > AUDIO_LIMIT) {
+          setError('Audio terlalu besar (maksimal 50 MB).');
+          return;
+        }
+        setAudioFile(file);
       }
     },
     [mode],
@@ -60,7 +78,8 @@ export default function App() {
 
   const clearActive = useCallback(() => {
     if (mode === 'image') setImageFile(null);
-    else setVideoFile(null);
+    else if (mode === 'video') setVideoFile(null);
+    else setAudioFile(null);
   }, [mode]);
 
   const switchMode = (next: Mode) => {
@@ -79,7 +98,7 @@ export default function App() {
             <div className="leading-tight">
               <p className="text-[15px] font-semibold tracking-tight text-white">Giga Studio</p>
               <p className="text-[10.5px] tracking-wide text-slate-500 uppercase">
-                Foto & video · AI
+                Foto · video · audio
               </p>
             </div>
           </div>
@@ -89,6 +108,7 @@ export default function App() {
               [
                 { value: 'image' as const, label: 'Gambar', icon: <ImageIcon className="h-3.5 w-3.5" /> },
                 { value: 'video' as const, label: 'Video', icon: <FilmIcon className="h-3.5 w-3.5" /> },
+                { value: 'audio' as const, label: 'Audio', icon: <WaveIcon className="h-3.5 w-3.5" /> },
               ] satisfies { value: Mode; label: string; icon: ReactNode }[]
             ).map((item) => (
               <button
@@ -104,7 +124,8 @@ export default function App() {
               >
                 {item.icon}
                 {item.label}
-                {mode === item.value && (item.value === 'image' ? imageFile : videoFile) ? (
+                {mode === item.value &&
+                (item.value === 'image' ? imageFile : item.value === 'video' ? videoFile : audioFile) ? (
                   <span className="h-1.5 w-1.5 rounded-full bg-accent-400" />
                 ) : null}
               </button>
@@ -129,8 +150,10 @@ export default function App() {
         {activeFile ? (
           mode === 'image' ? (
             <ImageEditor key={`${activeFile.name}-${activeFile.size}`} file={activeFile} onReplace={clearActive} />
-          ) : (
+          ) : mode === 'video' ? (
             <VideoEditor key={`${activeFile.name}-${activeFile.size}`} file={activeFile} onReplace={clearActive} />
+          ) : (
+            <AudioEditor key={`${activeFile.name}-${activeFile.size}`} file={activeFile} onReplace={clearActive} />
           )
         ) : (
           <Landing mode={mode} onFile={handleFile} />
@@ -139,7 +162,7 @@ export default function App() {
 
       <footer className="border-t border-white/6 py-4">
         <div className="mx-auto flex w-full max-w-[1520px] flex-col items-center justify-between gap-2 px-4 text-[11px] text-slate-500 sm:flex-row">
-          <p>Giga Studio · editor foto & video bertenaga AI di browser.</p>
+          <p>Giga Studio · editor foto, video & audio bertenaga AI di browser.</p>
           <p className="flex items-center gap-1.5">
             <CpuIcon className="h-3 w-3" /> Segmentasi IS-Net · tidak ada berkas yang diunggah
           </p>
@@ -150,7 +173,7 @@ export default function App() {
 }
 
 function Landing({ mode, onFile }: { mode: Mode; onFile: (file: File) => void }) {
-  const features = [
+  const visualFeatures = [
     {
       icon: <EraserIcon className="h-4 w-4" />,
       title: 'Hapus latar otomatis',
@@ -188,6 +211,63 @@ function Landing({ mode, onFile }: { mode: Mode; onFile: (file: File) => void })
     },
   ];
 
+  const audioFeatures = [
+    {
+      icon: <WaveIcon className="h-4 w-4" />,
+      title: 'Volume naik/turun',
+      body: 'Kecilkan sampai hening atau dorong hingga 200% (+6 dB).',
+    },
+    {
+      icon: <SparklesIcon className="h-4 w-4" />,
+      title: 'Fade in & fade out',
+      body: 'Transisi halus di awal dan akhir audio dengan durasi bebas.',
+    },
+    {
+      icon: <DownloadIcon className="h-4 w-4" />,
+      title: 'Ekspor WAV lossless',
+      body: 'Hasil PCM 16-bit siap dipakai di aplikasi editing lain.',
+    },
+    {
+      icon: <ShieldIcon className="h-4 w-4" />,
+      title: 'Tetap di perangkat',
+      body: 'MP3/WAV didekode lokal; tidak ada berkas yang diunggah.',
+    },
+  ];
+
+  const visualSteps = [
+    {
+      title: 'Pilih berkas',
+      body: 'Gambar atau video tetap berada di perangkat Anda.',
+    },
+    {
+      title: 'Hapus latar & percantik',
+      body: 'AI memisahkan subjek, lalu panel percantik menyetel warna dan cahaya.',
+    },
+    {
+      title: 'Ekspor',
+      body: 'Simpan PNG/JPG/WebP, atau video MP4 dengan latar baru.',
+    },
+  ];
+
+  const audioSteps = [
+    {
+      title: 'Pilih audio',
+      body: 'MP3 atau WAV didekode langsung di perangkat.',
+    },
+    {
+      title: 'Atur volume & fade',
+      body: 'Geser slider, lalu dengarkan hasilnya lewat pratinjau.',
+    },
+    {
+      title: 'Ekspor WAV',
+      body: 'Hasil lossless dibagikan lewat menu Simpan/Bagikan.',
+    },
+  ];
+
+  const isAudioMode = mode === 'audio';
+  const features = isAudioMode ? audioFeatures : visualFeatures;
+  const steps = isAudioMode ? audioSteps : visualSteps;
+
   return (
     <div className="flex flex-1 flex-col justify-center py-4">
       <div className="mx-auto w-full max-w-5xl">
@@ -196,44 +276,59 @@ function Landing({ mode, onFile }: { mode: Mode; onFile: (file: File) => void })
             <WandIcon className="h-3 w-3" /> AI berjalan lokal — tanpa API key
           </Badge>
           <h1 className="text-balance text-4xl font-semibold tracking-tight text-white sm:text-5xl">
-            Percantik foto & video,
+            {isAudioMode ? 'Poles audio,' : 'Percantik foto & video,'}
             <span className="bg-linear-to-r from-brand-300 via-brand-400 to-accent-400 bg-clip-text text-transparent">
               {' '}
-              latar otomatis.
+              {isAudioMode ? 'volume & fade.' : 'latar otomatis.'}
             </span>
           </h1>
           <p className="mx-auto mt-3 max-w-2xl text-pretty text-[14.5px] leading-relaxed text-slate-400">
-            Hapus latar belakang dalam sekali klik, ganti dengan latar baru, lalu poles warna dan
-            ketajamannya. Semua diproses di perangkat Anda — cepat, privat, tanpa unggahan.
+            {isAudioMode
+              ? 'Atur volume, fade in, dan fade out untuk MP3 atau WAV. Dengarkan pratinjau langsung, lalu ekspor WAV lossless — semuanya di perangkat Anda.'
+              : 'Hapus latar belakang dalam sekali klik, ganti dengan latar baru, lalu poles warna dan ketajamannya. Semua diproses di perangkat Anda — cepat, privat, tanpa unggahan.'}
           </p>
         </div>
 
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="panel p-4 sm:p-6">
             <Dropzone
-              accept={mode === 'image' ? 'image/*' : 'video/*'}
+              accept={
+                isAudioMode
+                  ? 'audio/mpeg,audio/wav,audio/x-wav,.mp3,.wav'
+                  : mode === 'image'
+                    ? 'image/*'
+                    : 'video/*'
+              }
               onFile={onFile}
               icon={
-                mode === 'image' ? (
+                isAudioMode ? (
+                  <WaveIcon className="h-6 w-6" />
+                ) : mode === 'image' ? (
                   <UploadIcon className="h-6 w-6" />
                 ) : (
                   <FilmIcon className="h-6 w-6" />
                 )
               }
               title={
-                mode === 'image'
-                  ? 'Tarik gambar ke sini atau klik untuk memilih'
-                  : 'Tarik video ke sini atau klik untuk memilih'
+                isAudioMode
+                  ? 'Tarik audio ke sini atau klik untuk memilih'
+                  : mode === 'image'
+                    ? 'Tarik gambar ke sini atau klik untuk memilih'
+                    : 'Tarik video ke sini atau klik untuk memilih'
               }
               subtitle={
-                mode === 'image'
-                  ? 'JPG · PNG · WebP · hingga 60 MB'
-                  : 'MP4 · WebM · MOV · hingga 500 MB'
+                isAudioMode
+                  ? 'MP3 · WAV · hingga 50 MB'
+                  : mode === 'image'
+                    ? 'JPG · PNG · WebP · hingga 60 MB'
+                    : 'MP4 · WebM · MOV · hingga 500 MB'
               }
               hint={
-                mode === 'image'
-                  ? 'Cocok untuk foto produk, potret, dan konten media sosial'
-                  : 'Disarankan klip pendek (di bawah 30 detik) agar ekspor AI cepat'
+                isAudioMode
+                  ? 'Volume, fade in, dan fade out — pratinjau langsung sebelum ekspor'
+                  : mode === 'image'
+                    ? 'Cocok untuk foto produk, potret, dan konten media sosial'
+                    : 'Disarankan klip pendek (di bawah 30 detik) agar ekspor AI cepat'
               }
             />
 
@@ -260,20 +355,7 @@ function Landing({ mode, onFile }: { mode: Mode; onFile: (file: File) => void })
               Cara kerja
             </p>
             <ol className="space-y-3">
-              {[
-                {
-                  title: 'Pilih berkas',
-                  body: 'Gambar atau video tetap berada di perangkat Anda.',
-                },
-                {
-                  title: 'Hapus latar & percantik',
-                  body: 'AI memisahkan subjek, lalu panel percantik menyetel warna dan cahaya.',
-                },
-                {
-                  title: 'Ekspor',
-                  body: 'Simpan PNG/JPG/WebP, atau video MP4 dengan latar baru.',
-                },
-              ].map((step, index) => (
+              {steps.map((step, index) => (
                 <li key={step.title} className="flex gap-2.5">
                   <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-white/10 bg-white/5 text-[11px] font-semibold text-brand-300">
                     {index + 1}
@@ -301,7 +383,12 @@ function Landing({ mode, onFile }: { mode: Mode; onFile: (file: File) => void })
               onClick={() => {
                 const input = document.createElement('input');
                 input.type = 'file';
-                input.accept = mode === 'image' ? 'image/*' : 'video/*';
+                input.accept =
+                  isAudioMode
+                    ? 'audio/mpeg,audio/wav,audio/x-wav,.mp3,.wav'
+                    : mode === 'image'
+                      ? 'image/*'
+                      : 'video/*';
                 input.onchange = () => {
                   const file = input.files?.[0];
                   if (file) onFile(file);

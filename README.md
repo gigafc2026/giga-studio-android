@@ -13,6 +13,14 @@ dipakai ulang, dengan penyesuaian khusus Android:
 - **AI tetap lokal.** Model dipakai dari cache browser/WebView, tanpa unggahan.
   WebView tidak mendukung *cross-origin isolation*, jadi inferensi berjalan
   single-thread (lebih lambat daripada versi web, tetap berfungsi).
+- **Edit audio.** Mode **Audio** menerima **MP3** dan **WAV**, menampilkan
+  gelombang suara, dan menyediakan pengaturan **volume 0–200%** (hingga +6 dB),
+  **fade in**, serta **fade out** yang bisa didengarkan langsung lewat pratinjau
+  Web Audio. Hasil diekspor sebagai **WAV 16-bit lossless**.
+- **Audio video ikut diolah.** Panel **Ekspor** di editor video punya bagian
+  **Volume & fade** yang sama; nilai itu diterapkan ke audio asli saat ekspor MP4
+  (WebCodecs) maupun saat fallback perekaman kanvas, dan ikut terdengar di
+  pratinjau.
 - **Artifact removal.** Tab **Bercak** membersihkan noda dan bintik dengan
   filter kekuatan 0–100, ukuran bercak Kecil/Sedang/Besar, dan deteksi tepi
   (Sobel) yang menjaga detail tetap tajam. Ada juga **sapuan manual**: kuas
@@ -64,6 +72,8 @@ Buka proyek native di Android Studio dengan `npm run android:open`.
 ```
 src/                  UI & pipeline (sama dengan versi web)
 src/lib/save.ts       jembatan ekspor: share sheet di Android, unduhan di web
+src/lib/audio.ts      volume + fade in/out, encode WAV, waveform peaks
+src/components/AudioEditor.tsx  mode Audio: gelombang, volume, fade, ekspor WAV
 capacitor.config.ts   appId com.gigastudio.app, webDir dist
 android/              proyek native hasil `cap add android`
 ```

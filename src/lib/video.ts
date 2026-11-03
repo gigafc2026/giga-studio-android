@@ -1,4 +1,10 @@
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
+import {
+  audioEnvelopeCurve,
+  audioGainAt,
+  normalizeAudio,
+  type AudioSettings,
+} from './audio';
 import { drawCover, renderComposite, type Adjustments, type BackgroundSpec } from './editor';
 import { removeImageBackground, type SegmentQuality } from './segmenter';
 
@@ -15,6 +21,8 @@ export type VideoExportOptions = {
   quality: SegmentQuality;
   /** Defaults to true; turn off for a silent export. */
   includeAudio?: boolean;
+  /** Volume and fade in/out applied to the original audio track. */
+  audio?: AudioSettings;
   onProgress?: (progress: { ratio: number; stage: string }) => void;
   signal?: AbortSignal;
 };
@@ -236,6 +244,7 @@ export async function exportVideo(options: VideoExportOptions): Promise<VideoExp
   }
 
   const { file, width, height, fps, adjustments, background, aiBackground, quality } = options;
+  const audioSettings = normalizeAudio(options.audio);
   const report = options.onProgress ?? (() => {});
 
   const codecInfo = await pickVideoCodec(width, height, fps);
@@ -388,16 +397,23 @@ export async function exportVideo(options: VideoExportOptions): Promise<VideoExp
       const channels = audio.buffer.numberOfChannels;
       const channelData: Float32Array[] = [];
       for (let ch = 0; ch < channels; ch++) channelData.push(audio.buffer.getChannelData(ch));
+      const clipSeconds = audio.frames / audio.sampleRate;
 
       for (let offset = 0; offset < audio.frames; offset += chunkSize) {
         throwIfAborted(options.signal);
         const count = Math.min(chunkSize, audio.frames - offset);
         const planar = new Float32Array(count * audio.channels);
+        const gain = audioGainAt(offset / audio.sampleRate, clipSeconds, audioSettings);
         for (let ch = 0; ch < audio.channels; ch++) {
-          planar.set(
-            channelData[ch].subarray(audio.startSample + offset, audio.startSample + offset + count),
-            ch * count,
+          const slice = channelData[ch].subarray(
+            audio.startSample + offset,
+            audio.startSample + offset + count,
           );
+          const base = ch * count;
+          for (let i = 0; i < count; i++) {
+            const value = slice[i] * gain;
+            planar[base + i] = value > 1 ? 1 : value < -1 ? -1 : value;
+          }
         }
         const audioData = new AudioData({
           format: 'f32-planar',
@@ -448,6 +464,7 @@ export async function exportVideoFallback(
   options: VideoExportOptions,
 ): Promise<VideoExportResult> {
   const { file, width, height, fps, adjustments, background } = options;
+  const audioSettings = normalizeAudio(options.audio);
   const report = options.onProgress ?? (() => {});
 
   if (options.aiBackground) {
@@ -478,13 +495,40 @@ export async function exportVideoFallback(
   const mimeType = mimeCandidates.find((type) => MediaRecorder.isTypeSupported(type)) ?? 'video/webm';
 
   const stream = canvas.captureStream(fps);
+  const needsGain =
+    audioSettings.volume !== 100 || audioSettings.fadeIn > 0 || audioSettings.fadeOut > 0;
+  let gainContext: AudioContext | null = null;
+  let gainNode: GainNode | null = null;
+
   if (options.includeAudio !== false) {
-    try {
-      const capturable = video as HTMLVideoElement & { captureStream?: () => MediaStream };
-      const mediaStream = capturable.captureStream?.();
-      mediaStream?.getAudioTracks().forEach((track: MediaStreamTrack) => stream.addTrack(track));
-    } catch {
-      /* no audio track available */
+    if (needsGain) {
+      // Volume/fade need a Web Audio graph; the graph feeds the recorder only,
+      // so the export stays silent on the speakers.
+      try {
+        gainContext = new AudioContext();
+        const elementSource = gainContext.createMediaElementSource(video);
+        gainNode = gainContext.createGain();
+        gainNode.gain.value = audioSettings.volume / 100;
+        const destination = gainContext.createMediaStreamDestination();
+        elementSource.connect(gainNode);
+        gainNode.connect(destination);
+        destination.stream.getAudioTracks().forEach((track) => stream.addTrack(track));
+        video.muted = false;
+        video.volume = 1;
+      } catch {
+        if (gainContext) await gainContext.close().catch(() => undefined);
+        gainContext = null;
+        gainNode = null;
+      }
+    }
+    if (!gainNode) {
+      try {
+        const capturable = video as HTMLVideoElement & { captureStream?: () => MediaStream };
+        const mediaStream = capturable.captureStream?.();
+        mediaStream?.getAudioTracks().forEach((track: MediaStreamTrack) => stream.addTrack(track));
+      } catch {
+        /* no audio track available */
+      }
     }
   }
 
@@ -505,6 +549,19 @@ export async function exportVideoFallback(
   await seekVideo(video, start);
   recorder.start(120);
   await video.play();
+
+  if (gainContext && gainNode) {
+    await gainContext.resume().catch(() => undefined);
+    try {
+      gainNode.gain.setValueCurveAtTime(
+        audioEnvelopeCurve(audioSettings, duration),
+        gainContext.currentTime,
+        duration,
+      );
+    } catch {
+      gainNode.gain.value = audioSettings.volume / 100;
+    }
+  }
 
   await new Promise<void>((resolve) => {
     const tick = () => {
@@ -536,6 +593,7 @@ export async function exportVideoFallback(
   recorder.stop();
   await stopped;
   stream.getTracks().forEach((track) => track.stop());
+  if (gainContext) await gainContext.close().catch(() => undefined);
   URL.revokeObjectURL(url);
 
   report({ ratio: 1, stage: 'Selesai' });

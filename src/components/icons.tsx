@@ -39,6 +39,14 @@ export function FilmIcon(props: IconProps) {
   );
 }
 
+export function WaveIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" />
+    </svg>
+  );
+}
+
 export function UploadIcon(props: IconProps) {
   return (
     <svg {...base} {...props}>
