@@ -98,8 +98,12 @@ async function candidatesFor(quality: SegmentQuality): Promise<string[]> {
   const available = await modelNamesInBundle();
   if (!available) return preferred;
 
+  // Names that are both preferred and present in the manifest come first: they
+  // succeed on the first try when the data package matches the library version.
+  const present = preferred.filter((name) => available.includes(name));
+  const rest = preferred.filter((name) => !present.includes(name));
   const extra = available.filter((name) => !preferred.includes(name));
-  return [...preferred, ...extra];
+  return [...present, ...rest, ...extra];
 }
 
 function webGpuAvailable(): boolean {
@@ -189,8 +193,11 @@ async function runOnce(
   onProgress?: (progress: SegmentProgress) => void,
 ): Promise<ImageData> {
   const startedAt = performance.now();
+  // 1.4.x has no `device` option (CPU only) while 1.5+ requires it, so it is
+  // spread in from a wider type: a typed object literal would fail to compile
+  // against the older .d.ts. The older runtime ignores the extra key.
   const config: Omit<Config, 'model'> = {
-    device,
+    ...({ device } as { device: 'gpu' | 'cpu' }),
     ...(desktopPublicPath ? { publicPath: desktopPublicPath } : {}),
     output: { format: 'image/x-rgba8' },
     progress: (key: string, current: number, total: number) => {
@@ -304,12 +311,12 @@ export async function warmUpSegmentation(quality: SegmentQuality = 'standard'): 
   const candidates = await candidatesFor(quality);
   const attempt = async (device: 'gpu' | 'cpu') => {
     for (const candidate of candidates) {
-      const config: Config = {
-        device,
+      const config = {
+        ...({ device } as { device: 'gpu' | 'cpu' }),
         model: candidate as Config['model'],
         ...(desktopPublicPath ? { publicPath: desktopPublicPath } : {}),
         output: { format: 'image/x-rgba8' },
-      };
+      } as Config;
       try {
         await preloadModel(config);
         resolvedModel[quality] = candidate;
