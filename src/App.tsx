@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import AudioEditor from './components/AudioEditor';
 import ImageEditor from './components/ImageEditor';
 import VideoEditor from './components/VideoEditor';
@@ -26,6 +26,26 @@ const IMAGE_LIMIT = 60 * 1024 * 1024;
 const VIDEO_LIMIT = 500 * 1024 * 1024;
 const AUDIO_LIMIT = 50 * 1024 * 1024;
 
+/** Fallback for files picked from the native menu, where no browser MIME exists. */
+const EXTENSION_MIME: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+};
+
+function guessMime(name: string): string {
+  const extension = name.split('.').pop()?.toLowerCase() ?? '';
+  return EXTENSION_MIME[extension] ?? '';
+}
+
 export default function App() {
   const [mode, setMode] = useState<Mode>('image');
   const [imageFile, setImageFile] = useState<File | null>(null);
@@ -37,9 +57,11 @@ export default function App() {
     mode === 'image' ? imageFile : mode === 'video' ? videoFile : audioFile;
 
   const handleFile = useCallback(
-    (file: File) => {
+    (file: File, target?: Mode) => {
+      // `target` is used when the file decides the mode (native menu, Explorer).
+      const active = target ?? mode;
       setError(null);
-      if (mode === 'image') {
+      if (active === 'image') {
         if (!file.type.startsWith('image/')) {
           setError('Berkas itu bukan gambar. Pilih JPG, PNG, atau WebP.');
           return;
@@ -49,7 +71,7 @@ export default function App() {
           return;
         }
         setImageFile(file);
-      } else if (mode === 'video') {
+      } else if (active === 'video') {
         if (!file.type.startsWith('video/')) {
           setError('Berkas itu bukan video. Pilih MP4, WebM, atau MOV.');
           return;
@@ -75,6 +97,34 @@ export default function App() {
     },
     [mode],
   );
+
+  /**
+   * The native menu (Berkas → Buka gambar/video/audio) sends a path; the renderer
+   * turns it back into a File so the editors receive the same object they get
+   * from drag & drop. Without this the menu items did nothing at all.
+   */
+  useEffect(() => {
+    const bridge = window.giga;
+    if (!bridge?.onOpenPath) return undefined;
+    return bridge.onOpenPath(async (filePath) => {
+      const file = await bridge.readFile(filePath);
+      if (!file) {
+        setError('Berkas tidak bisa dibaca. Coba pilih ulang lewat tombol di jendela.');
+        return;
+      }
+      const type = file.mime || guessMime(file.name);
+      const next: Mode = type.startsWith('video/')
+        ? 'video'
+        : type.startsWith('audio/')
+          ? 'audio'
+          : 'image';
+      setMode(next);
+      // `bytes` arrives as a Uint8Array over IPC; copy it so the Blob owns a
+      // plain ArrayBuffer (the shared-buffer type is not a valid BlobPart).
+      const bytes = new Uint8Array(file.bytes);
+      handleFile(new File([bytes.buffer], file.name, { type }), next);
+    });
+  }, [handleFile]);
 
   const clearActive = useCallback(() => {
     if (mode === 'image') setImageFile(null);

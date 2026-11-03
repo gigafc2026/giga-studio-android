@@ -42,10 +42,60 @@ const resolvedModel: Partial<Record<SegmentQuality, string>> = {};
 const desktopPublicPath =
   typeof window !== 'undefined' && window.giga ? 'app://bundle/' : undefined;
 
-/** True for the library's zod "unknown model name" validation error. */
+/**
+ * A model name this build does not ship fails in two different ways: the zod
+ * schema rejects the name (`invalid_enum_value`), or the resource lookup reports
+ * it missing (`Resource /models/medium not found`). Both mean "try the next
+ * candidate" — retrying is what makes the app work across library versions.
+ */
 function isModelNameError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return /invalid_enum_value|invalid enum value|unrecognized key/i.test(message) && /model/i.test(message);
+  if (
+    /invalid_enum_value|invalid enum value|unrecognized key/i.test(message) &&
+    /model/i.test(message)
+  ) {
+    return true;
+  }
+  return /model|resource/i.test(message) && /not found|metadata|publicPath/i.test(message);
+}
+
+/**
+ * Model names the packaged manifest actually contains. The Windows build ships
+ * `resources.json` next to the app, so the real list can be read instead of
+ * guessed: 1.7.0 only has isnet_quint8 / isnet_fp16 / isnet, with no `medium`.
+ */
+let availableModels: Promise<string[] | null> | null = null;
+
+function modelNamesInBundle(): Promise<string[] | null> {
+  if (!desktopPublicPath) return Promise.resolve(null);
+  availableModels ??= (async () => {
+    try {
+      const response = await fetch(`${desktopPublicPath}resources.json`);
+      if (!response.ok) return null;
+      const manifest = (await response.json()) as Record<string, unknown>;
+      const names = Object.keys(manifest)
+        .filter((key) => key.startsWith('/models/'))
+        .map((key) => key.slice('/models/'.length));
+      return names.length > 0 ? names : null;
+    } catch {
+      return null;
+    }
+  })();
+  return availableModels;
+}
+
+/** Candidate models for `quality`, preferring names the bundle really contains. */
+async function candidatesFor(quality: SegmentQuality): Promise<string[]> {
+  const pinned = resolvedModel[quality];
+  if (pinned) return [pinned];
+
+  const available = await modelNamesInBundle();
+  const preferred = MODEL_CANDIDATES[quality];
+  if (!available) return preferred;
+
+  const present = preferred.filter((name) => available.includes(name));
+  const rest = available.filter((name) => !present.includes(name));
+  return [...present, ...rest];
 }
 
 function webGpuAvailable(): boolean {
@@ -164,9 +214,7 @@ async function runOnce(
   const input = new Blob([imageData.data], {
     type: `image/x-rgba8;width=${imageData.width};height=${imageData.height}`,
   });
-  const candidates = resolvedModel[quality]
-    ? [resolvedModel[quality] as string]
-    : MODEL_CANDIDATES[quality];
+  const candidates = await candidatesFor(quality);
   let blob: Blob | null = null;
   let failure: unknown = null;
 
@@ -249,8 +297,9 @@ async function preloadModel(config: Config): Promise<void> {
  * inference (and the per-frame time estimate) is not skewed by model load.
  */
 export async function warmUpSegmentation(quality: SegmentQuality = 'standard'): Promise<void> {
+  const candidates = await candidatesFor(quality);
   const attempt = async (device: 'gpu' | 'cpu') => {
-    for (const candidate of MODEL_CANDIDATES[quality]) {
+    for (const candidate of candidates) {
       const config: Config = {
         device,
         model: candidate as Config['model'],
