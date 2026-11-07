@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import AudioEditor from './components/AudioEditor';
+import FamilyMonitorCard from './components/FamilyMonitorCard';
 import ImageEditor from './components/ImageEditor';
 import VideoEditor from './components/VideoEditor';
 import { Badge, Button, Dropzone, Noted, cn } from './components/ui';
@@ -209,6 +210,8 @@ export default function App() {
           <Landing mode={mode} onFile={handleFile} />
         )}
       </main>
+
+      <FamilyMonitorCard />
 
       <footer className="border-t border-white/6 py-4">
         <div className="mx-auto flex w-full max-w-[1520px] flex-col items-center justify-between gap-2 px-4 text-[11px] text-slate-500 sm:flex-row">
